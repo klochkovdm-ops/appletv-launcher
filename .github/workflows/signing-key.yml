@@ -1,0 +1,33 @@
+name: Generate permanent signing key
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.SIGNING_SETUP_TOKEN }}
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Generate and store key
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN"
+          repo="$GITHUB_REPOSITORY"
+          existing=$(gh secret list --repo "$repo" --json name --jq '.[].name')
+          if grep -qx KEYSTORE_BASE64 <<< "$existing"; then
+            echo "Signing key already exists; refusing to overwrite."
+            exit 1
+          fi
+          password=$(openssl rand -hex 32)
+          echo "::add-mask::$password"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/airtv.p12" -storetype PKCS12 -storepass "$password" -keypass "$password" -alias airtv -keyalg RSA -keysize 3072 -validity 36500 -dname "CN=AirTV Launcher"
+          base64 -w0 "$RUNNER_TEMP/airtv.p12" | gh secret set KEYSTORE_BASE64 --repo "$repo"
+          printf '%s' "$password" | gh secret set KEYSTORE_PASSWORD --repo "$repo"
+          rm -f "$RUNNER_TEMP/airtv.p12"
+          echo "Signing key stored."
