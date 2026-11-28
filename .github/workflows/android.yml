@@ -37,7 +37,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view v0.1.0 >/dev/null 2>&1; then
-            gh release create v0.1.0 --title "AirTV 0.1.0" --notes "Initial test build"
+          if ! gh release view v0.2.0 >/dev/null 2>&1; then
+            gh release create v0.2.0 --title "AirTV 0.2.0" --notes "tvOS-inspired interface test"
           fi
-          gh release upload v0.1.0 AirTV.apk --clobber
+          gh release upload v0.2.0 AirTV.apk --clobber
