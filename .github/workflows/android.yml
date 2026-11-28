@@ -2,10 +2,12 @@ name: Android APK
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: android-release
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,15 +17,24 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Install Android SDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Build debug APK
+      - name: Build APK
         run: gradle --no-daemon :app:assembleDebug
+      - name: Prepare APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk AirTV.apk
       - uses: actions/upload-artifact@v4
         with:
           name: AirTV-Launcher-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: AirTV.apk
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view v0.1.0 >/dev/null 2>&1; then
+            gh release create v0.1.0 --title "AirTV 0.1.0" --notes "Initial test build"
+          fi
+          gh release upload v0.1.0 AirTV.apk --clobber
