@@ -25,6 +25,9 @@ class MainActivity : Activity() {
     private lateinit var clock: TextView
     private lateinit var scroll: ScrollView
     private var selected = ""
+    private val prefs by lazy { getSharedPreferences("airtv",0) }
+    private var checked = false
+    private val updater by lazy { Updater(this) }
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object: Runnable {
         override fun run() {
@@ -49,20 +52,22 @@ class MainActivity : Activity() {
             }
         }
         val order=listOf("lampa","lampan tv","youtube","rutube","яндекс")
-        return found.values.sortedWith(compareBy<App>{ val i=order.indexOf(it.title.lowercase(Locale.ROOT)); if(i<0) 99 else i }.thenBy{it.title.lowercase(Locale.ROOT)})
+        val saved=prefs.getString("order","")!!.split("|")
+        return found.values.sortedWith(compareBy<App>{ val i=saved.indexOf(it.pkg); if(i<0) Int.MAX_VALUE else i }.thenComparator { a,b -> compareValuesBy(a,b,{ val i=order.indexOf(it.title.lowercase(Locale.ROOT)); if(i<0) 99 else i },{it.title.lowercase(Locale.ROOT)}) })
+        /* return found.values.sortedWith(compareBy<App>{ val i=order.indexOf(it.title.lowercase(Locale.ROOT)); if(i<0) 99 else i }.thenBy{it.title.lowercase(Locale.ROOT)}) */
     }
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         scroll=ScrollView(this).apply { isFillViewport=true; isVerticalScrollBarEnabled=false; clipToPadding=false }
-        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(36),dp(16),dp(36),dp(24)); background=bg(c("#24262D"),c("#101116"),0); clipChildren=false; clipToPadding=false }
+        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(36),dp(16),dp(36),dp(24)); background=bg(c("#17191F"),c("#08090C"),0); clipChildren=false; clipToPadding=false }
         clock=label("",18).apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL; isFocusable=true; setOnClickListener{controls()} }
         root.addView(clock,LinearLayout.LayoutParams(-1,dp(36)))
         shelf=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_VERTICAL; setPadding(dp(28),0,dp(28),0); background=bg(c("#353842"),c("#1A1C22"),16) }
         hero=label("AirTV",40).apply { typeface=Typeface.create("sans-serif-medium",0) }
         subtitle=label("Выберите приложение",16,c("#D1D2D7"))
         shelf.addView(hero); shelf.addView(subtitle)
-        root.addView(shelf,LinearLayout.LayoutParams(-1,dp(142)).apply{bottomMargin=dp(22)})
+        root.addView(shelf,LinearLayout.LayoutParams(-1,(resources.displayMetrics.heightPixels*0.39f).toInt()).apply{bottomMargin=dp(14)})
         grid=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; clipChildren=false; clipToPadding=false }
         root.addView(grid)
         scroll.addView(root); setContentView(scroll)
@@ -84,12 +89,12 @@ class MainActivity : Activity() {
     private fun focusApp(app:App){
         selected=app.pkg
         hero.text=app.title
-        subtitle.text="Нажмите OK, чтобы открыть"
+        subtitle.text="Приложения"
         val (a,b)=palette(app)
-        shelf.background=bg(a,b,16)
+        shelf.background=bg(Color.rgb(Color.red(a)/3,Color.green(a)/3,Color.blue(a)/3),c("#101116"),20)
         val light=app.title.lowercase(Locale.ROOT).let{it.contains("youtube")||it.contains("яндекс")}
-        hero.setTextColor(if(light)c("#15171A") else Color.WHITE)
-        subtitle.setTextColor(if(light)c("#40434A") else c("#D1D2D7"))
+        hero.setTextColor(Color.WHITE)
+        subtitle.setTextColor(c("#B8BBC4"))
     }
     private fun tile(app:App,width:Int):View{
         val h=(width*0.56f).toInt()
@@ -104,26 +109,31 @@ class MainActivity : Activity() {
         }
         card.addView(image,FrameLayout.LayoutParams(-1,-1))
         box.addView(card,LinearLayout.LayoutParams(width,h))
-        val title=label(app.title,13,c("#C9CAD0")).apply{gravity=Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+        val title=label(app.title,13,c("#C9CAD0")).apply{gravity=Gravity.CENTER;setTextColor(Color.TRANSPARENT);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
         box.addView(title,LinearLayout.LayoutParams(width,dp(28)))
         box.setOnFocusChangeListener{_,focused->
-            card.animate().scaleX(if(focused)1.075f else 1f).scaleY(if(focused)1.075f else 1f).setDuration(150).start()
+            card.animate().scaleX(if(focused)1.10f else 1f).scaleY(if(focused)1.075f else 1f).setDuration(150).start()
             card.elevation=if(focused)dp(12).toFloat() else 0f
-            title.setTextColor(if(focused)Color.WHITE else c("#C9CAD0"))
+            title.setTextColor(if(focused)Color.WHITE else Color.TRANSPARENT)
             if(focused)focusApp(app)
         }
         box.setOnClickListener{try{startActivity(app.intent)}catch(_:Exception){Toast.makeText(this,"Не удалось открыть приложение",Toast.LENGTH_SHORT).show()}}
-        box.setOnLongClickListener{openSettings(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:${app.pkg}")));true}
+        box.setOnLongClickListener{ AlertDialog.Builder(this).setTitle(app.title).setItems(arrayOf("Переместить в начало","Сдвинуть влево","Сдвинуть вправо","Настройки приложения")){_,i -> if(i==3) openSettings(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:${app.pkg}"))) else { val list=apps().map{it.pkg}.toMutableList(); val old=list.indexOf(app.pkg); if(old>=0){list.removeAt(old); list.add(when(i){0->0;1->(old-1).coerceAtLeast(0);else->(old+1).coerceAtMost(list.size)},app.pkg);prefs.edit().putString("order",list.joinToString("|")).apply();refreshGrid()} } }.show();true }
         return box
     }
     private fun openSettings(intent:Intent){try{startActivity(intent)}catch(_:Exception){Toast.makeText(this,"Недоступно на этой приставке",Toast.LENGTH_SHORT).show()}}
     private fun controls(){
-        val names=arrayOf("Wi-Fi","Bluetooth","Звук","Настройки приставки")
+        val names=arrayOf("Обновление AirTV · "+packageManager.getPackageInfo(packageName,0).versionName,"Wi-Fi","Bluetooth","Звук","Настройки приставки")
         val actions=arrayOf(android.provider.Settings.ACTION_WIFI_SETTINGS,android.provider.Settings.ACTION_BLUETOOTH_SETTINGS,android.provider.Settings.ACTION_SOUND_SETTINGS,android.provider.Settings.ACTION_SETTINGS)
-        AlertDialog.Builder(this).setTitle("Пункт управления").setItems(names){_,i->openSettings(Intent(actions[i]))}.setNegativeButton("Закрыть",null).show()
+        AlertDialog.Builder(this).setTitle("Пункт управления").setItems(names){_,i->if(i==0)updater.check(true) else openSettings(Intent(actions[i-1]))}.setNegativeButton("Закрыть",null).show()
     }
     override fun onResume(){
         super.onResume()
+        refreshGrid()
+        if(!checked){checked=true;updater.check(false)}
+        handler.removeCallbacks(tick);tick.run()
+    }
+    private fun refreshGrid(){
         grid.removeAllViews()
         val available=apps()
         val width=((resources.displayMetrics.widthPixels-dp(72)-dp(16)*5)/5).coerceAtLeast(dp(60))
@@ -140,7 +150,6 @@ class MainActivity : Activity() {
             grid.addView(row)
         }
         (restore?:first)?.requestFocus()
-        handler.removeCallbacks(tick);tick.run()
     }
     override fun onPause(){handler.removeCallbacks(tick);super.onPause()}
 }
