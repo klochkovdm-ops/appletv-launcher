@@ -137,7 +137,7 @@ class MainActivity : Activity() {
             setPadding(0,dp(16),0,dp(16))
         }
         grid=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false}
-        scroll.addView(grid,ScrollView.LayoutParams(-1,-2))
+        scroll.addView(grid,FrameLayout.LayoutParams(-1,-2))
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         scroll.addOnLayoutChangeListener{_,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom->
             if(right-left>0 && bottom-top>0 && (right-left!=oldRight-oldLeft || bottom-top!=oldBottom-oldTop)){
