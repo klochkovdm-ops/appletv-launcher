@@ -63,6 +63,10 @@ class MainActivity : Activity() {
     private fun bg(a: Int,b: Int,r: Int=12) = GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(a,b)).apply { cornerRadius=dp(r).toFloat() }
     private fun c(s:String)=Color.parseColor(s)
     private data class App(val pkg:String,val title:String,val intent:Intent,val banner:Drawable?)
+    // System settings are already accessible in the quick settings panel.
+    // Exclude their launcher tile even after restoring hidden apps.
+    private val settingsTilePackages=setOf("com.android.tv.settings","com.android.settings")
+    private fun homeApps():List<App> = apps().filter{it.pkg !in hidden && it.pkg !in settingsTilePackages}
     private fun apps():List<App>{
         val found=linkedMapOf<String,App>()
         for(category in listOf(Intent.CATEGORY_LEANBACK_LAUNCHER,Intent.CATEGORY_LAUNCHER)){
@@ -303,7 +307,7 @@ class MainActivity : Activity() {
         }
         box.setOnKeyListener{_,key,event->
             if(moving==app.pkg && event.action==KeyEvent.ACTION_DOWN && key in listOf(KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN)){
-                val list=apps().filter{it.pkg !in hidden}.map{it.pkg}.toMutableList();val old=list.indexOf(app.pkg)
+                val list=homeApps().map{it.pkg}.toMutableList();val old=list.indexOf(app.pkg)
                 val delta=when(key){KeyEvent.KEYCODE_DPAD_LEFT->-1;KeyEvent.KEYCODE_DPAD_RIGHT->1;KeyEvent.KEYCODE_DPAD_UP->-5;else->5}
                 if(old>=0){list.removeAt(old);list.add((old+delta).coerceIn(0,list.size),app.pkg);prefs.edit().putString("order",list.joinToString("|")).apply();refreshGrid()};true
             }else false
@@ -636,7 +640,7 @@ class MainActivity : Activity() {
         if(scroll.width<=0 || scroll.height<=0)return
         grid.removeAllViews()
         tiles.clear()
-        val available=apps().filter{it.pkg !in hidden}
+        val available=homeApps()
         // Reserve four full row slots, including the focus halo on both sides.
         // The fifth row is never partially displayed at a settled D-pad position.
         val edge=dp(10)
