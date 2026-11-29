@@ -65,8 +65,21 @@ class MainActivity : Activity() {
     private data class App(val pkg:String,val title:String,val intent:Intent,val banner:Drawable?)
     // System settings are already accessible in the quick settings panel.
     // Exclude their launcher tile even after restoring hidden apps.
-    private val settingsTilePackages=setOf("com.android.tv.settings","com.android.settings")
-    private fun homeApps():List<App> = apps().filter{it.pkg !in hidden && it.pkg !in settingsTilePackages}
+    private val settingsTilePackages=setOf("com.android.tv.settings","com.android.settings","com.google.android.tv.settings","com.xiaomi.mitv.settings","com.xiaomi.android.tv.settings")
+    private fun homeApps():List<App> {
+        val settingsPackages=settingsTilePackages.toMutableSet()
+        // Resolve the actual Settings app on this firmware instead of relying only on AOSP package names.
+        try {
+            val settings=Intent(android.provider.Settings.ACTION_SETTINGS)
+            packageManager.resolveActivity(settings,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo?.packageName?.takeUnless{it=="android"}?.let{settingsPackages.add(it)}
+        }catch(_:Exception){}
+        val settingsLabels=setOf("настройки","настройки устройства","настройки приставки","системные настройки","settings","device settings","system settings","tv settings","android tv settings")
+        return apps().filter{app->
+            app.pkg !in hidden && app.pkg !in settingsPackages &&
+                app.title.trim().lowercase(Locale.ROOT) !in settingsLabels
+        }
+    }
     private fun apps():List<App>{
         val found=linkedMapOf<String,App>()
         for(category in listOf(Intent.CATEGORY_LEANBACK_LAUNCHER,Intent.CATEGORY_LAUNCHER)){
