@@ -38,6 +38,9 @@ class MainActivity : Activity() {
     private lateinit var clock: TextView
     private lateinit var scroll: ScrollView
     private var rowGap=0
+    private var rowsOnScreen=1
+    private var tileHeight=0
+    private var firstVisibleRow=0
     private var selected = ""
     private val prefs by lazy { getSharedPreferences("airtv",0) }
     private var checked = false
@@ -115,7 +118,7 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         val frame=FrameLayout(this)
         backdrop=Ambient();frame.addView(backdrop,FrameLayout.LayoutParams(-1,-1))
-        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(36),dp(20),dp(36),0);clipChildren=false;clipToPadding=false}
+        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(36),dp(20),dp(36),dp(28));clipChildren=false;clipToPadding=false}
         val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;clipChildren=false}
         val home=label("Главная",15).apply{gravity=Gravity.CENTER;typeface=Typeface.create("sans-serif-medium",0);background=bg(c("#4C7195"),c("#37536D"),22);setPadding(dp(16),0,dp(16),0)}
         bar.addView(home,LinearLayout.LayoutParams(-2,dp(36)).apply{marginEnd=dp(8)})
@@ -127,15 +130,24 @@ class MainActivity : Activity() {
         clock=label("",28,c("#F3F7FC")).apply{typeface=Typeface.create("sans-serif-medium",0);includeFontPadding=false};bar.addView(clock)
         bar.addView(label("   |   AirTV",18,c("#EAF3FF")).apply{typeface=Typeface.create("sans-serif-medium",0)})
         root.addView(bar,LinearLayout.LayoutParams(-1,dp(48)))
-        root.addView(label("Ваши приложения",18,c("#F2F6FF")).apply{typeface=Typeface.create("sans-serif-medium",0)},LinearLayout.LayoutParams(-1,dp(30)).apply{topMargin=dp(16)})
-        scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;clipToPadding=true;clipChildren=true;overScrollMode=View.OVER_SCROLL_NEVER;isFocusable=false}
-        grid=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false;setPadding(0,dp(12),0,dp(20))}
+        scroll=ScrollView(this).apply{
+            isVerticalScrollBarEnabled=false;clipToPadding=true;clipChildren=true
+            overScrollMode=View.OVER_SCROLL_NEVER;isFocusable=false
+            isSmoothScrollingEnabled=false
+            setPadding(0,dp(16),0,dp(16))
+        }
+        grid=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false}
         scroll.addView(grid,ScrollView.LayoutParams(-1,-2))
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         scroll.addOnLayoutChangeListener{_,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom->
             if(right-left>0 && bottom-top>0 && (right-left!=oldRight-oldLeft || bottom-top!=oldBottom-oldTop)){
                 scroll.post{if(!isFinishing && !isDestroyed)refreshGrid()}
             }
+        }
+        grid.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->
+            val focused=tiles.firstOrNull{it.hasFocus()}
+            if(focused!=null)revealTile(focused)
+            else scroll.scrollTo(0,firstVisibleRow*(tileHeight+rowGap))
         }
         frame.addView(root,FrameLayout.LayoutParams(-1,-1));setContentView(frame)
     }
@@ -227,25 +239,20 @@ class MainActivity : Activity() {
             }
         }
     }
-    // Keep intermediate scroll positions aligned to whole rows; allow the final
-    // position to stop at the end so every last-row banner can be fully seen.
+    // Remote navigation snaps to whole rows, including the final page.
     private fun revealTile(box:View){
         if(!box.hasFocus() || !box.isAttachedToWindow)return
         val row=box.parent as? View ?: return
-        val stride=row.height+rowGap
-        if(stride<=0 || scroll.height<=0)return
-        val edge=grid.paddingTop
-        val maximum=(grid.height-scroll.height).coerceAtLeast(0)
-        val current=scroll.scrollY
-        val start=(row.top-edge).coerceAtLeast(0)
-        val needed=(row.bottom+edge-scroll.height).coerceAtLeast(0)
-        val desired=when{
-            current>start -> start
-            needed>current -> ((needed+stride-1)/stride)*stride
-            current>0 && current<maximum && current%stride!=0 -> minOf(start,((current+stride-1)/stride)*stride)
-            else -> current
-        }.coerceIn(0,maximum)
-        if(desired!=current)scroll.scrollTo(0,desired)
+        val index=grid.indexOfChild(row)
+        val stride=tileHeight+rowGap
+        if(index<0 || stride<=0 || scroll.height<=0)return
+        val maxFirst=(grid.childCount-rowsOnScreen).coerceAtLeast(0)
+        firstVisibleRow=when{
+            index<firstVisibleRow -> index
+            index>=firstVisibleRow+rowsOnScreen -> index-rowsOnScreen+1
+            else -> firstVisibleRow
+        }.coerceIn(0,maxFirst)
+        scroll.scrollTo(0,firstVisibleRow*stride)
     }
     private fun focusApp(app:App){ selected=app.pkg }
     private fun tile(app:App,width:Int,h:Int):View{
@@ -348,11 +355,19 @@ class MainActivity : Activity() {
         val side=dp(8)
         val width=((scroll.width-side*10)/5).coerceAtLeast(dp(60))
         val height=(width*9/16).coerceAtLeast(dp(40))
-        // N complete rows and half the next: viewport = inset + (N+0.5)*height + N*gap.
-        val room=(scroll.height-grid.paddingTop).coerceAtLeast(0)
-        val minGap=dp(18)
-        val full=(3 downTo 1).firstOrNull{room >= (it+.5f)*height+it*minGap} ?: 1
-        rowGap=((room-((full+.5f)*height).toInt())/full).coerceAtLeast(minGap)
+        // The visible content is exactly N complete rows and N-1 gaps.
+        // Left/right outer margins: 36+8dp. Bottom: 28+16dp.
+        val edge=dp(16)
+        val room=(scroll.height-2*edge).coerceAtLeast(1)
+        val minGap=dp(16)
+        rowsOnScreen=((room+minGap)/(height+minGap)).coerceAtLeast(1)
+        tileHeight=height
+        rowGap=if(rowsOnScreen>1)((room-rowsOnScreen*height)/(rowsOnScreen-1)).coerceAtLeast(minGap) else minGap
+        val used=rowsOnScreen*height+(rowsOnScreen-1)*rowGap
+        // Put rounding remainder above the first row, preserving the bottom safe margin.
+        val remainder=(room-used).coerceAtLeast(0)
+        scroll.setPadding(0,edge+remainder,0,edge)
+        firstVisibleRow=firstVisibleRow.coerceIn(0,((available.size+4)/5-rowsOnScreen).coerceAtLeast(0))
         var first:View?=null
         var restore:View?=null
         for(start in available.indices step 5){
@@ -370,7 +385,9 @@ class MainActivity : Activity() {
         settingsButton.nextFocusDownId=tiles.firstOrNull()?.id?:updateButton.id
         updateButton.nextFocusDownId=tiles.getOrNull(2)?.id?:settingsButton.nextFocusDownId
         settingsButton.nextFocusRightId=updateButton.id;updateButton.nextFocusLeftId=settingsButton.id
-        (restore?:first?:updateButton).requestFocus()
+        val target=restore?:first?:updateButton
+        target.requestFocus()
+        if(target!==updateButton)scroll.post{revealTile(target)} else scroll.scrollTo(0,0)
     }
     override fun onPause(){handler.removeCallbacks(tick);super.onPause()}
 }
