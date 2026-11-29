@@ -54,40 +54,35 @@ class MainActivity : Activity() {
     }
     private fun bg(a: Int,b: Int,r: Int=12) = GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(a,b)).apply { cornerRadius=dp(r).toFloat() }
     private fun c(s:String)=Color.parseColor(s)
-    private data class App(val pkg:String,val title:String,val intent:Intent)
+    private data class App(val pkg:String,val title:String,val intent:Intent,val banner:Drawable?)
     private fun apps():List<App>{
         val found=linkedMapOf<String,App>()
         for(category in listOf(Intent.CATEGORY_LEANBACK_LAUNCHER,Intent.CATEGORY_LAUNCHER)){
             for(info in packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category),0)){
                 val pkg=info.activityInfo.packageName
-                if(pkg==packageName || found.containsKey(pkg)) continue
-                found[pkg]=App(pkg,info.loadLabel(packageManager).toString(),Intent(Intent.ACTION_MAIN).addCategory(category).setClassName(pkg,info.activityInfo.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if(pkg==packageName || pkg=="com.google.android.apps.tv.launcherx" || found.containsKey(pkg)) continue
+                found[pkg]=App(pkg,info.loadLabel(packageManager).toString(),Intent(Intent.ACTION_MAIN).addCategory(category).setClassName(pkg,info.activityInfo.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), if(category==Intent.CATEGORY_LEANBACK_LAUNCHER) try { info.activityInfo.loadBanner(packageManager) ?: info.activityInfo.applicationInfo.loadBanner(packageManager) } catch(_:Exception){null} else null)
             }
         }
-        val order=listOf("youtube","lampa","lampan tv","rutube","google play store","rustore","torserve matrix","vlc")
+        val order=listOf("youtube","lampa","яндекс браузер","яндекс","rutube","медиаплеер","галерея","rustore","vlc","torserve matrix","lampan tv")
         val saved=prefs.getString("order","")!!.split("|")
         return found.values.sortedWith(compareBy<App>{ val i=saved.indexOf(it.pkg); if(i<0) Int.MAX_VALUE else i }.thenComparator { a,b -> compareValuesBy(a,b,{ val i=order.indexOf(it.title.lowercase(Locale.ROOT)); if(i<0) 99 else i },{it.title.lowercase(Locale.ROOT)}) })
         /* return found.values.sortedWith(compareBy<App>{ val i=order.indexOf(it.title.lowercase(Locale.ROOT)); if(i<0) 99 else i }.thenBy{it.title.lowercase(Locale.ROOT)}) */
     }
     private inner class Ambient: View(this@MainActivity){
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
-        override fun onDraw(canvas:Canvas){
-            val w=width.toFloat();val h=height.toFloat()
-            if(w<=0||h<=0)return
-            paint.shader=LinearGradient(0f,0f,w,h,intArrayOf(c("#14151A"),c("#0C0D11"),c("#08090C")),null,Shader.TileMode.CLAMP)
-            canvas.drawRect(0f,0f,w,h,paint)
-            paint.shader=RadialGradient(w*.76f,h*.12f,w*.65f,intArrayOf(c("#20242B"),0x0020242B),null,Shader.TileMode.CLAMP)
-            canvas.drawRect(0f,0f,w,h,paint)
-            paint.shader=LinearGradient(0f,h*.2f,w,h,intArrayOf(0x001A1E25,0x301F252E,0x00161A20),null,Shader.TileMode.CLAMP)
-            val wave=android.graphics.Path().apply{moveTo(0f,h*.72f);cubicTo(w*.32f,h*.05f,w*.64f,h*.95f,w,h*.35f);lineTo(w,h*.58f);cubicTo(w*.67f,h*1.1f,w*.35f,h*.30f,0f,h*.94f);close()}
-            canvas.drawPath(wave,paint)
-            paint.shader=null
+        override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
+            super.onSizeChanged(w,h,oldw,oldh)
+            if(w>0 && h>0) paint.shader=LinearGradient(0f,0f,w.toFloat(),h.toFloat(),intArrayOf(c("#101721"),c("#1D3450"),c("#101925")),null,Shader.TileMode.CLAMP)
         }
+        override fun onDraw(canvas:Canvas){canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)}
     }
-    private fun pill(text:String, action:()->Unit)=label(text,14).apply{
+    private fun pill(text:String, action:()->Unit)=label(text,15).apply{
         id=View.generateViewId();gravity=Gravity.CENTER;setPadding(dp(16),0,dp(16),0);isFocusable=true;isClickable=true
-        background=bg(c("#25272D"),c("#1A1C22"),24)
-        setOnFocusChangeListener{_,f->background=bg(if(f)Color.WHITE else c("#25272D"),if(f)c("#DDE6F2") else c("#1A1C22"),24);setTextColor(if(f)c("#101827") else Color.WHITE);animate().scaleX(if(f)1.05f else 1f).scaleY(if(f)1.05f else 1f).setDuration(140).start()}
+        typeface=Typeface.create("sans-serif-medium",0)
+        fun style(f:Boolean)=GradientDrawable().apply{cornerRadius=dp(22).toFloat();setColor(if(f)c("#D6E9FF") else c("#30465D"));if(f)setStroke(dp(2),c("#F0F7FF"))}
+        background=style(false)
+        setOnFocusChangeListener{_,f->background=style(f);setTextColor(if(f)c("#18334D") else c("#ECF4FF"))}
         setOnClickListener{action()}
     }
     override fun onCreate(savedInstanceState:Bundle?){
@@ -95,17 +90,21 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         val frame=FrameLayout(this)
         backdrop=Ambient();frame.addView(backdrop,FrameLayout.LayoutParams(-1,-1))
-        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(40),dp(18),dp(40),dp(22));clipChildren=false;clipToPadding=false}
+        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(36),dp(20),dp(36),dp(16));clipChildren=false;clipToPadding=false}
         val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;clipChildren=false}
-        bar.addView(label("AirTV",27).apply{typeface=Typeface.create("sans-serif-medium",0)},LinearLayout.LayoutParams(0,dp(44),1f))
-        updateButton=pill("Обновить · v"+packageManager.getPackageInfo(packageName,0).versionName){updater.check(true)}
-        settingsButton=pill("Настройки"){controls()}
-        bar.addView(updateButton,LinearLayout.LayoutParams(-2,dp(34)).apply{marginEnd=dp(12)})
-        bar.addView(settingsButton,LinearLayout.LayoutParams(-2,dp(34)).apply{marginEnd=dp(20)})
-        clock=label("",18,c("#D5DDEA"));bar.addView(clock)
-        root.addView(bar,LinearLayout.LayoutParams(-1,dp(58)))
+        val home=label("Главная",15).apply{gravity=Gravity.CENTER;typeface=Typeface.create("sans-serif-medium",0);background=bg(c("#4C7195"),c("#37536D"),22);setPadding(dp(16),0,dp(16),0)}
+        bar.addView(home,LinearLayout.LayoutParams(-2,dp(36)).apply{marginEnd=dp(8)})
+        settingsButton=pill("⚙"){controls()}.apply{contentDescription="Настройки"}
+        updateButton=pill("↻"){updater.check(true)}.apply{contentDescription="Обновить AirTV"}
+        bar.addView(settingsButton,LinearLayout.LayoutParams(dp(45),dp(36)).apply{marginEnd=dp(6)})
+        bar.addView(updateButton,LinearLayout.LayoutParams(dp(45),dp(36)))
+        bar.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
+        clock=label("",16,c("#EAF3FF"));bar.addView(clock)
+        bar.addView(label("  |  AirTV",16,c("#EAF3FF")))
+        root.addView(bar,LinearLayout.LayoutParams(-1,dp(48)))
         scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;clipToPadding=false;clipChildren=false}
-        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false;setPadding(0,dp(8),0,dp(10))}
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false;setPadding(0,dp(16),0,dp(12))}
+        content.addView(label("Ваши приложения",18,c("#F2F6FF")).apply{typeface=Typeface.create("sans-serif-medium",0)},LinearLayout.LayoutParams(-1,dp(30)))
         grid=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false}
         content.addView(grid);scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         frame.addView(root,FrameLayout.LayoutParams(-1,-1));setContentView(frame)
@@ -185,47 +184,32 @@ class MainActivity : Activity() {
             canvas.drawText(title,x+mark+gap,cy-(p.ascent()+p.descent())/2f,p)
         }
     }
-    private inner class FocusHalo:View(this@MainActivity){
-        private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
-        override fun onDraw(canvas:Canvas){
-            val r=dp(12).toFloat()
-            val bounds=RectF(dp(7).toFloat(),dp(7).toFloat(),width-dp(7).toFloat(),height-dp(7).toFloat())
-            paint.style=Paint.Style.STROKE
-            for(i in 6 downTo 1){
-                paint.strokeWidth=dp(i*2).toFloat()
-                paint.color=Color.argb(4+(6-i)*5,170,201,255)
-                canvas.drawRoundRect(bounds,r,r,paint)
-            }
-        }
-    }
     private fun focusApp(app:App){ selected=app.pkg }
     private fun tile(app:App,width:Int,h:Int):View{
         val box=FrameLayout(this).apply{
             id=View.generateViewId();isFocusable=true;isClickable=true;clipChildren=false;clipToPadding=false
         }
         val (a,b)=palette(app)
-        val halo=FocusHalo().apply{alpha=0f}
-        box.addView(halo,FrameLayout.LayoutParams(width+dp(14),h+dp(14),Gravity.CENTER))
         val card=FrameLayout(this).apply{
-            background=bg(a,b,12);clipToOutline=true;elevation=dp(5).toFloat()
+            background=bg(a,b,8);clipToOutline=true;elevation=0f
         }
-        card.addView(CardArt(app),FrameLayout.LayoutParams(-1,-1))
+        if(app.banner!=null){
+            card.addView(ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setImageDrawable(app.banner)},FrameLayout.LayoutParams(-1,-1))
+        }else card.addView(CardArt(app),FrameLayout.LayoutParams(-1,-1))
         val border=View(this)
         card.addView(border,FrameLayout.LayoutParams(-1,-1))
         box.addView(card,FrameLayout.LayoutParams(width,h,Gravity.CENTER))
         box.contentDescription=app.title
         fun stroke(f:Boolean)=GradientDrawable().apply{
-            cornerRadius=dp(12).toFloat();setColor(Color.TRANSPARENT)
+            cornerRadius=dp(8).toFloat();setColor(Color.TRANSPARENT)
             setStroke(dp(if(f)2 else 1),if(f)c("#E9F1FF") else 0x18FFFFFF)
         }
         border.background=stroke(false)
         box.setOnFocusChangeListener{_,f->
-            val scale=if(f)1.055f else 1f
+            val scale=if(f)1.075f else 1f
             card.animate().cancel()
             card.animate().scaleX(scale).scaleY(scale).setInterpolator(android.view.animation.DecelerateInterpolator()).setDuration(190).start()
-            halo.animate().cancel()
-            halo.animate().alpha(if(f)1f else 0f).scaleX(scale).scaleY(scale).setDuration(190).start()
-            card.elevation=if(f)dp(12).toFloat() else dp(5).toFloat()
+            card.elevation=if(f)dp(6).toFloat() else 0f
             box.translationZ=if(f)dp(18).toFloat() else 0f
             border.background=stroke(f)
             if(f)focusApp(app)
@@ -292,26 +276,25 @@ class MainActivity : Activity() {
         grid.removeAllViews()
         tiles.clear()
         val available=apps().filter{it.pkg !in hidden}
-        val width=((resources.displayMetrics.widthPixels-dp(80)-dp(16)*5)/5).coerceAtLeast(dp(60))
-        val availableHeight=resources.displayMetrics.heightPixels-dp(18+22+58+18)
-        val height=minOf((width*.68f).toInt(),(availableHeight-dp(16)*3)/3).coerceAtLeast(dp(40))
+        val width=((resources.displayMetrics.widthPixels-dp(72)-dp(12)*5)/5).coerceAtLeast(dp(60))
+        val height=(width*9/16).coerceAtLeast(dp(40))
         var first:View?=null
         var restore:View?=null
         for(start in available.indices step 5){
-            val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.START;clipChildren=false;clipToPadding=false;setPadding(0,dp(8),0,dp(8))}
+            val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.START;clipChildren=false;clipToPadding=false;setPadding(0,dp(7),0,dp(7))}
             for(app in available.subList(start,minOf(start+5,available.size))){
                 val view=tile(app,width,height)
                 tiles.add(view)
-                row.addView(view,LinearLayout.LayoutParams(width,height).apply{setMargins(dp(8),0,dp(8),0)})
+                row.addView(view,LinearLayout.LayoutParams(width,height).apply{setMargins(dp(6),0,dp(6),0)})
                 if(first==null)first=view
                 if(app.pkg==selected)restore=view
             }
             grid.addView(row)
         }
-        for((i,v) in tiles.withIndex()){v.nextFocusUpId=if(i<5) (if(i<3)updateButton.id else settingsButton.id) else tiles[i-5].id;v.nextFocusDownId=tiles.getOrNull(i+5)?.id?:v.id;v.nextFocusLeftId=if(i%5>0)tiles[i-1].id else v.id;v.nextFocusRightId=if(i%5<4)tiles.getOrNull(i+1)?.id?:v.id else v.id}
-        updateButton.nextFocusDownId=tiles.firstOrNull()?.id?:settingsButton.id
-        settingsButton.nextFocusDownId=tiles.getOrNull(4)?.id?:updateButton.nextFocusDownId
-        updateButton.nextFocusRightId=settingsButton.id;settingsButton.nextFocusLeftId=updateButton.id
+        for((i,v) in tiles.withIndex()){v.nextFocusUpId=if(i<5) (if(i<2)settingsButton.id else updateButton.id) else tiles[i-5].id;v.nextFocusDownId=tiles.getOrNull(i+5)?.id?:v.id;v.nextFocusLeftId=if(i%5>0)tiles[i-1].id else v.id;v.nextFocusRightId=if(i%5<4)tiles.getOrNull(i+1)?.id?:v.id else v.id}
+        settingsButton.nextFocusDownId=tiles.firstOrNull()?.id?:updateButton.id
+        updateButton.nextFocusDownId=tiles.getOrNull(2)?.id?:settingsButton.nextFocusDownId
+        settingsButton.nextFocusRightId=updateButton.id;updateButton.nextFocusLeftId=settingsButton.id
         (restore?:first?:updateButton).requestFocus()
     }
     override fun onPause(){handler.removeCallbacks(tick);super.onPause()}
