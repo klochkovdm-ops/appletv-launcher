@@ -20,6 +20,8 @@ class RemoteBindings(context:Context) {
                 KeyEvent.KEYCODE_DEL,KeyEvent.KEYCODE_APP_SWITCH
             ) || (event.keyCode==KeyEvent.KEYCODE_UNKNOWN && event.scanCode==0)
         }
+        fun standardTaskKey(event:KeyEvent)=event.keyCode==KeyEvent.KEYCODE_APP_SWITCH || event.keyCode==KeyEvent.KEYCODE_ALL_APPS
+        fun taskKeyCandidate(event:KeyEvent)=standardTaskKey(event)||!protected(event)
         fun id(event:KeyEvent) = "${event.keyCode}:${event.scanCode}"
         fun label(id:String):String {
             val parts=id.split(":")
@@ -29,6 +31,11 @@ class RemoteBindings(context:Context) {
             return "Кнопка $name"+if(scan!=0)" ($scan)" else ""
         }
     }
+    fun isTaskKey(event:KeyEvent):Boolean{
+        val custom=prefs.getString("task_key",null)
+        return if(custom==null)standardTaskKey(event) else custom==id(event)
+    }
+    fun setTaskKey(id:String){prefs.edit().putString("task_key",id).apply()}
     private fun field(id:String,long:Boolean)=id+if(long)":long" else ":short"
     fun get(id:String,long:Boolean)=prefs.getString(field(id,long),null)
     fun has(id:String)=get(id,false)!=null || get(id,true)!=null

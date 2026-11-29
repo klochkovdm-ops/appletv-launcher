@@ -45,6 +45,8 @@ class MainActivity : Activity() {
     private var captureDialog: AlertDialog? = null
     private val remoteBindings by lazy { RemoteBindings(this) }
     private val localHeld=mutableMapOf<String,Long>()
+    private val taskHistory by lazy { TaskHistory(this) }
+    private var returnToTasks=false
     private val prefs by lazy { getSharedPreferences("airtv",0) }
     private var checked = false
     private val updater by lazy { Updater(this) }
@@ -128,6 +130,8 @@ class MainActivity : Activity() {
         settingsButton=pill("⚙"){controls()}.apply{contentDescription="Настройки"}
         updateButton=pill("↻"){updater.check(true)}.apply{contentDescription="Обновить AirTV"}
         bar.addView(settingsButton,LinearLayout.LayoutParams(dp(45),dp(36)).apply{marginEnd=dp(6)})
+        val tasksButton=pill("▦"){taskManager()}.apply{contentDescription="Диспетчер задач"}
+        bar.addView(tasksButton,LinearLayout.LayoutParams(dp(45),dp(36)).apply{marginEnd=dp(6)})
         bar.addView(updateButton,LinearLayout.LayoutParams(dp(45),dp(36)))
         bar.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
         clock=label("",28,c("#F3F7FC")).apply{typeface=Typeface.create("sans-serif-medium",0);includeFontPadding=false};bar.addView(clock)
@@ -153,7 +157,10 @@ class MainActivity : Activity() {
             else scroll.scrollTo(0,firstVisibleRow*rowStride)
         }
         frame.addView(root,FrameLayout.LayoutParams(-1,-1));setContentView(frame)
-        if(intent.action==HomeKeyService.OPEN_PANEL) window.decorView.post{controls()}
+        when(intent.action){
+            HomeKeyService.OPEN_PANEL->window.decorView.post{controls()}
+            HomeKeyService.OPEN_TASKS->window.decorView.post{taskManager()}
+        }
     }
     private fun palette(app:App):Pair<Int,Int>{
         val s=app.title.lowercase(Locale.ROOT)
@@ -293,7 +300,7 @@ class MainActivity : Activity() {
             border.background=stroke(f)
             if(f){focusApp(app);scroll.post{revealTile(box)}}
         }
-        box.setOnClickListener{if(moving!=null){moving=null;refreshGrid()}else try{startActivity(app.intent)}catch(_:Exception){Toast.makeText(this,"Не удалось открыть приложение",Toast.LENGTH_SHORT).show()}}
+        box.setOnClickListener{if(moving!=null){moving=null;refreshGrid()}else launchTaskApp(app)}
         box.setOnLongClickListener{
             AlertDialog.Builder(this).setTitle(app.title).setItems(arrayOf("Переместить","Скрыть","Настройки приложения")){_,i->
                 when(i){0->{moving=app.pkg;focusApp(app);Toast.makeText(this,"Стрелки — переместить, OK — сохранить",Toast.LENGTH_LONG).show()}
@@ -343,10 +350,17 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent:Intent){
         super.onNewIntent(intent)
         setIntent(intent)
-        if(intent.action==HomeKeyService.OPEN_PANEL) controls()
-        else quickPanel?.dismiss()
+        when(intent.action){
+            HomeKeyService.OPEN_PANEL->controls()
+            HomeKeyService.OPEN_TASKS->taskManager()
+            else->quickPanel?.dismiss()
+        }
     }
     override fun dispatchKeyEvent(event:KeyEvent):Boolean{
+        if(remoteBindings.isTaskKey(event)){
+            if(event.action==KeyEvent.ACTION_UP && !event.isCanceled)taskManager()
+            return true
+        }
         if(!RemoteBindings.protected(event)){
             val key=RemoteBindings.id(event)
             if(event.action==KeyEvent.ACTION_DOWN && (remoteBindings.has(key)||localHeld.containsKey(key))){
@@ -359,7 +373,7 @@ class MainActivity : Activity() {
                     if(!event.isCanceled){
                         val short=remoteBindings.get(key,false)
                         val target=if(event.eventTime-start>=RemoteBindings.HOLD_MS)remoteBindings.get(key,true)?:short else short
-                        if(target!=null)apps().firstOrNull{it.pkg==target}?.let{app->try{startActivity(app.intent)}catch(_:Exception){Toast.makeText(this,"Приложение недоступно",Toast.LENGTH_SHORT).show()}}
+                        if(target!=null)apps().firstOrNull{it.pkg==target}?.let{launchTaskApp(it)}
                     }
                     return true
                 }
@@ -383,7 +397,7 @@ class MainActivity : Activity() {
             }
         }catch(_:Exception){"Настройки сети"}
     }
-    private data class PanelAction(val icon:String,val name:String,val detail:String="",val action:()->Unit)
+    private data class PanelAction(val icon:String,val name:String,val detail:String="",val image:Drawable?=null,val action:()->Unit)
     private fun serviceEnabled():Boolean{
         val component=android.content.ComponentName(this,HomeKeyService::class.java)
         val enabled=android.provider.Settings.Secure.getString(contentResolver,android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
@@ -398,7 +412,7 @@ class MainActivity : Activity() {
         openSettings(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))
     }
     // Two-column remote-friendly card panel. All navigation is explicit.
-    private fun showPanel(title:String,subtitle:String,actions:List<PanelAction>,onBack:(()->Unit)?=null){
+    private fun showPanel(title:String,subtitle:String,actions:List<PanelAction>,onBack:(()->Unit)?=null,wide:Boolean=false){
         if(isFinishing||isDestroyed)return
         quickPanel?.dismiss()
         val dialog=android.app.Dialog(this)
@@ -414,9 +428,10 @@ class MainActivity : Activity() {
         val sc=ScrollView(this).apply{isVerticalScrollBarEnabled=false;isFocusable=false;overScrollMode=View.OVER_SCROLL_NEVER}
         val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(2),0,dp(4))}
         val views=mutableListOf<View>()
-        for(start in actions.indices step 2){
+        val columns=if(wide)4 else 2
+        for(start in actions.indices step columns){
             val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-            for(a in actions.subList(start,minOf(start+2,actions.size))){
+            for(a in actions.subList(start,minOf(start+columns,actions.size))){
                 val v=LinearLayout(this).apply{
                     orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL
                     setPadding(dp(12),dp(8),dp(12),dp(8));id=View.generateViewId();isFocusable=true;isClickable=true
@@ -424,7 +439,9 @@ class MainActivity : Activity() {
                 val symbol=label(a.icon,23,c("#C7DBF7"))
                 val name=label(a.name,15).apply{typeface=Typeface.create("sans-serif-medium",0);maxLines=2}
                 val sub=label(a.detail,11,c("#C4CBD5")).apply{maxLines=2}
-                v.addView(symbol,LinearLayout.LayoutParams(-1,dp(28)))
+                if(a.image!=null){
+                    v.addView(ImageView(this).apply{setImageDrawable(a.image);scaleType=ImageView.ScaleType.FIT_CENTER;isFocusable=false},LinearLayout.LayoutParams(-1,dp(if(wide)48 else 28)))
+                }else v.addView(symbol,LinearLayout.LayoutParams(-1,dp(28)))
                 v.addView(name,LinearLayout.LayoutParams(-1,-2))
                 if(a.detail.isNotBlank())v.addView(sub,LinearLayout.LayoutParams(-1,-2))
                 fun style(f:Boolean)=GradientDrawable().apply{
@@ -439,28 +456,34 @@ class MainActivity : Activity() {
                     sub.setTextColor(if(f)c("#3F4855") else c("#C4CBD5"))
                 }
                 v.setOnClickListener{dialog.dismiss();a.action()}
-                row.addView(v,LinearLayout.LayoutParams(0,dp(94),1f).apply{setMargins(dp(4),0,dp(4),dp(8))})
+                row.addView(v,LinearLayout.LayoutParams(0,dp(if(wide)126 else 94),1f).apply{setMargins(dp(4),0,dp(4),dp(8))})
                 views.add(v)
             }
-            if(start+1==actions.size)row.addView(View(this),LinearLayout.LayoutParams(0,dp(94),1f))
+            repeat((columns-(actions.size-start).coerceAtMost(columns)).coerceAtLeast(0)){row.addView(View(this),LinearLayout.LayoutParams(0,dp(if(wide)126 else 94),1f))}
             list.addView(row)
         }
         for((n,v) in views.withIndex()){
-            v.nextFocusLeftId=if(n%2==1)views[n-1].id else v.id
-            v.nextFocusRightId=if(n%2==0)views.getOrNull(n+1)?.id?:v.id else v.id
-            v.nextFocusUpId=views.getOrNull(n-2)?.id?:v.id
-            v.nextFocusDownId=views.getOrNull(n+2)?.id?:if(n%2==1)views.getOrNull(n+1)?.id?:v.id else v.id
+            v.nextFocusLeftId=if(n%columns>0)views[n-1].id else v.id
+            v.nextFocusRightId=if(n%columns<columns-1)views.getOrNull(n+1)?.id?:v.id else v.id
+            v.nextFocusUpId=views.getOrNull(n-columns)?.id?:v.id
+            v.nextFocusDownId=if((n/columns+1)*columns<views.size)views[minOf(n+columns,views.lastIndex)].id else v.id
         }
         sc.addView(list,FrameLayout.LayoutParams(-1,-2))
         panel.addView(sc,LinearLayout.LayoutParams(-1,0,1f))
         dialog.setContentView(panel)
         dialog.setOnCancelListener{onBack?.let{handler.post{it()}}}
+        dialog.setOnKeyListener{_,_,event->
+            if(remoteBindings.isTaskKey(event)){
+                if(event.action==KeyEvent.ACTION_UP && !event.isCanceled){dialog.dismiss();if(!wide)handler.post{taskManager()}}
+                true
+            }else false
+        }
         dialog.setOnDismissListener{if(quickPanel===dialog)quickPanel=null}
         dialog.show()
         dialog.window?.apply{
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            setLayout(minOf(dp(392),(resources.displayMetrics.widthPixels*.53f).toInt()),-1)
-            setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
+            setLayout(if(wide)(resources.displayMetrics.widthPixels*.91f).toInt() else minOf(dp(392),(resources.displayMetrics.widthPixels*.53f).toInt()),if(wide)(resources.displayMetrics.heightPixels*.86f).toInt() else -1)
+            setGravity(if(wide)Gravity.CENTER else Gravity.END or Gravity.CENTER_VERTICAL)
             addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(.45f)
             decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -477,6 +500,7 @@ class MainActivity : Activity() {
             PanelAction("⚙","Настройки","Системные"){openSettings(Intent(android.provider.Settings.ACTION_SETTINGS))},
             PanelAction("⏻","Питание","Системное меню"){if(!HomeKeyService.showPowerDialog())Toast.makeText(this,"Используйте кнопку питания пульта",Toast.LENGTH_SHORT).show()},
             PanelAction("⌘","Пульт",serviceStatus()){remoteSettings()},
+            PanelAction("▦","Диспетчер задач","Недавние приложения"){taskManager()},
             PanelAction("◫","Приложения","Показать скрытые"){prefs.edit().remove("hidden").apply();refreshGrid()},
             PanelAction("⌂","Лаунчер","Основной экран"){chooseHome()},
             PanelAction("×","Закрыть"){}
@@ -485,6 +509,7 @@ class MainActivity : Activity() {
     private fun remoteSettings(){
         val actions=mutableListOf(
             PanelAction("+","Добавить кнопку","Нажмите на пульте"){captureRemoteKey()},
+            PanelAction("▦","Кнопка квадратиков","Привязать диспетчер"){captureTaskKey()},
             PanelAction("⚙","Служба пульта",serviceStatus()){openSettings(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))},
             PanelAction("ⓘ","Разрешения","Сведения об AirTV"){appInfo()},
             PanelAction("↺","Сброс","Все назначения"){
@@ -497,6 +522,73 @@ class MainActivity : Activity() {
         }
         actions.add(PanelAction("←","Назад"){controls()})
         showPanel("Настройка пульта",if(HomeKeyService.isActive())"Служба подключена • работает в других приложениях" else "Служба не подключена • проверка только в AirTV",actions,{controls()})
+    }
+    private fun captureTaskKey(){
+        val dialog=AlertDialog.Builder(this).setTitle("Кнопка диспетчера задач")
+            .setMessage("Нажмите и отпустите кнопку с квадратиками. Если событие не поступает, проверьте службу AirTV. Кнопки Home, Назад, OK, громкости и питания не назначаются.")
+            .setNegativeButton("Отмена"){_,_->remoteSettings()}.create()
+        captureDialog=dialog
+        fun captured(key:String){
+            if(dialog.isShowing&&!isFinishing&&!isDestroyed){
+                remoteBindings.setTaskKey(key)
+                dialog.dismiss()
+                Toast.makeText(this,"Кнопка диспетчера назначена",Toast.LENGTH_SHORT).show()
+                taskManager()
+            }
+        }
+        dialog.setOnDismissListener{HomeKeyService.endCapture();if(captureDialog===dialog)captureDialog=null}
+        dialog.setOnKeyListener{_,_,event->
+            if(!RemoteBindings.taskKeyCandidate(event))false
+            else{if(event.action==KeyEvent.ACTION_UP&&!event.isCanceled)captured(RemoteBindings.id(event));true}
+        }
+        dialog.show()
+        HomeKeyService.beginCapture(true){key->captured(key)}
+    }
+    private fun launchTaskApp(app:App){
+        try{startActivity(app.intent);taskHistory.record(app.pkg)}
+        catch(_:Exception){Toast.makeText(this,"Не удалось открыть приложение",Toast.LENGTH_SHORT).show()}
+    }
+    private fun taskManager(all:Boolean=false){
+        val installed=apps().filter{it.title.isNotBlank() && !it.title.startsWith("com.") && !it.title.startsWith("android.")}
+        val recent=taskHistory.recent()
+        val current=if(all)installed.sortedBy{displayTitle(it).lowercase(Locale.ROOT)}
+            else installed.filter{recent.containsKey(it.pkg)}.sortedByDescending{recent[it.pkg]?:0L}
+        val mem=android.app.ActivityManager.MemoryInfo()
+        getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(mem)
+        val memory="Доступно "+(mem.availMem/1048576)+" из "+(mem.totalMem/1048576)+" МБ"
+        val actions=mutableListOf<PanelAction>()
+        for(app in current.take(40)){
+            val icon=try{packageManager.getApplicationIcon(app.pkg)}catch(_:Exception){null}
+            val detail=if(app.pkg in protectedTaskPackages)"Фоновая служба • защищена" else if(all)"" else "Недавно использовано"
+            actions.add(PanelAction("▶",displayTitle(app),detail,icon){taskOptions(app,all)})
+        }
+        if(!all)actions.add(PanelAction("▦","Все приложения","В том числе не в истории"){taskManager(true)})
+        else actions.add(PanelAction("↶","Недавние","История запусков"){taskManager()})
+        actions.add(PanelAction("↻","Обновить","Память и список"){taskManager(all)})
+        if(!taskHistory.hasUsageAccess())actions.add(PanelAction("ⓘ","Доступ к истории","Для запусков вне AirTV"){
+            openSettings(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        })
+        actions.add(PanelAction("×","Закрыть","Вернуться домой"){})
+        val note=if(all)"Установленные приложения" else if(current.isEmpty())"История пока пуста" else "Недавние приложения, не список активных процессов"
+        showPanel("Диспетчер задач",memory+"  •  "+note,actions,wide=true)
+    }
+    private val protectedTaskPackages=setOf("com.egron.lampan.tv","ru.yourok.torrserve","com.android.vending","com.google.android.gms","com.android.tv.settings","com.android.systemui","xiaomi.tvservice","com.google.android.tv.remote.service","com.android.bluetooth","com.mi.bluetooth","com.google.android.packageinstaller","com.google.android.permissioncontroller")
+    private fun taskOptions(app:App,all:Boolean){
+        val actions=mutableListOf(PanelAction("▶","Открыть",displayTitle(app)){launchTaskApp(app)})
+        if(app.pkg !in protectedTaskPackages){
+            actions.add(PanelAction("■","Закрыть приложение","Системная остановка"){
+                AlertDialog.Builder(this).setTitle("Закрыть "+displayTitle(app)+"?")
+                    .setMessage("В системных сведениях нажмите «Остановить» и подтвердите. Android 14 не разрешает AirTV напрямую завершать другие приложения.")
+                    .setPositiveButton("Продолжить"){_,_->
+                        returnToTasks=true
+                        try{startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+app.pkg)))}
+                        catch(_:Exception){returnToTasks=false;Toast.makeText(this,"Системные сведения недоступны",Toast.LENGTH_SHORT).show();taskManager(all)}
+                    }
+                    .setNegativeButton("Назад"){_,_->taskOptions(app,all)}.show()
+            })
+        }
+        actions.add(PanelAction("←","Назад"){taskManager(all)})
+        showPanel(displayTitle(app),if(app.pkg in protectedTaskPackages)"Защищено от случайной остановки" else "Управление приложением",actions,{taskManager(all)},wide=true)
     }
     private fun remoteAppName(pkg:String?):String{
         if(pkg==null)return "Не задано"
@@ -544,6 +636,7 @@ class MainActivity : Activity() {
         refreshGrid()
         if(!checked){checked=true;updater.check(false)}
         handler.removeCallbacks(tick);tick.run()
+        if(returnToTasks){returnToTasks=false;handler.post{taskManager()}}
     }
     private fun refreshGrid(){
         if(scroll.width<=0 || scroll.height<=0)return
@@ -583,7 +676,7 @@ class MainActivity : Activity() {
         for((i,v) in tiles.withIndex()){v.nextFocusUpId=if(i<5) (if(i<2)settingsButton.id else updateButton.id) else tiles[i-5].id;v.nextFocusDownId=if((i/5+1)*5<tiles.size) tiles[minOf(i+5,tiles.lastIndex)].id else v.id;v.nextFocusLeftId=if(i%5>0)tiles[i-1].id else v.id;v.nextFocusRightId=if(i%5<4)tiles.getOrNull(i+1)?.id?:v.id else v.id}
         settingsButton.nextFocusDownId=tiles.firstOrNull()?.id?:updateButton.id
         updateButton.nextFocusDownId=tiles.getOrNull(2)?.id?:settingsButton.nextFocusDownId
-        settingsButton.nextFocusRightId=updateButton.id;updateButton.nextFocusLeftId=settingsButton.id
+        settingsButton.nextFocusRightId=View.NO_ID;updateButton.nextFocusLeftId=View.NO_ID
         val target=restore?:first?:updateButton
         target.requestFocus()
         if(target!==updateButton)scroll.post{revealTile(target)} else scroll.scrollTo(0,0)

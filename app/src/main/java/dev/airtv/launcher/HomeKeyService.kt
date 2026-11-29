@@ -12,19 +12,23 @@ import android.widget.Toast
 class HomeKeyService : AccessibilityService() {
     companion object {
         const val OPEN_PANEL="dev.airtv.launcher.OPEN_PANEL"
+        const val OPEN_TASKS="dev.airtv.launcher.OPEN_TASKS"
         private var active:HomeKeyService?=null
         fun isActive()=active!=null
         fun showPowerDialog()=active?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)?:false
-        fun beginCapture(callback:(String)->Unit):Boolean{
+        fun beginCapture(taskKey:Boolean=false,callback:(String)->Unit):Boolean{
             val service=active?:return false
             service.capture=callback
+            service.captureTask=taskKey
             return true
         }
-        fun endCapture(){active?.capture=null}
+        fun endCapture(){active?.capture=null;active?.captureTask=false}
     }
     private val handler=Handler(Looper.getMainLooper())
     private val bindings by lazy { RemoteBindings(this) }
     private var capture:((String)->Unit)?=null
+    private var captureTask=false
+    private val taskHistory by lazy{TaskHistory(this)}
     private val capturingKeys=mutableSetOf<String>()
     private val heldKeys=mutableMapOf<String,Long>()
     private var pressed=false
@@ -36,9 +40,9 @@ class HomeKeyService : AccessibilityService() {
         }
     }
     override fun onServiceConnected(){super.onServiceConnected();serviceInfo=serviceInfo.apply{flags=flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS};active=this}
-    private fun launchPanel(){
+    private fun launchPanel(action:String=OPEN_PANEL){
         try{
-            startActivity(Intent(this,MainActivity::class.java).setAction(OPEN_PANEL)
+            startActivity(Intent(this,MainActivity::class.java).setAction(action)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }catch(_:Exception){}
     }
@@ -48,6 +52,7 @@ class HomeKeyService : AccessibilityService() {
                 ?:packageManager.getLaunchIntentForPackage(pkg)
             if(intent==null){Toast.makeText(this,"Приложение недоступно",Toast.LENGTH_SHORT).show();return}
             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            taskHistory.record(pkg)
         }catch(_:Exception){Toast.makeText(this,"Не удалось открыть приложение",Toast.LENGTH_SHORT).show()}
     }
     private fun handleHome(event:KeyEvent):Boolean{
@@ -72,8 +77,13 @@ class HomeKeyService : AccessibilityService() {
     }
     override fun onKeyEvent(event:KeyEvent):Boolean{
         if(event.keyCode==KeyEvent.KEYCODE_HOME)return handleHome(event)
-        if(RemoteBindings.protected(event))return false
         val key=RemoteBindings.id(event)
+        val capturing=capture!=null && captureTask
+        if(!capturing && key !in capturingKeys && bindings.isTaskKey(event)){
+            if(event.action==KeyEvent.ACTION_UP && !event.isCanceled)launchPanel(OPEN_TASKS)
+            return true
+        }
+        if(RemoteBindings.protected(event) && !(capturing && RemoteBindings.taskKeyCandidate(event)) && key !in capturingKeys)return false
         when(event.action){
             KeyEvent.ACTION_DOWN -> {
                 if(key in capturingKeys || key in heldKeys)return true
@@ -89,7 +99,7 @@ class HomeKeyService : AccessibilityService() {
                 if(capturingKeys.remove(key)){
                     val callback=capture
                     if(callback!=null && !event.isCanceled){
-                        capture=null
+                        capture=null;captureTask=false
                         handler.post{callback(key)}
                     }
                     return true
@@ -107,6 +117,6 @@ class HomeKeyService : AccessibilityService() {
         return false
     }
     override fun onAccessibilityEvent(event:AccessibilityEvent?){}
-    override fun onInterrupt(){handler.removeCallbacksAndMessages(null);pressed=false;opened=false;capture=null;capturingKeys.clear();heldKeys.clear()}
+    override fun onInterrupt(){handler.removeCallbacksAndMessages(null);pressed=false;opened=false;capture=null;captureTask=false;capturingKeys.clear();heldKeys.clear()}
     override fun onDestroy(){onInterrupt();if(active===this)active=null;super.onDestroy()}
 }
