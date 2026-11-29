@@ -9,7 +9,7 @@ class RemoteBindings(context:Context) {
     companion object {
         const val HOLD_MS=550L
         fun protected(event:KeyEvent):Boolean {
-            return event.isPrintingKey || event.keyCode in setOf(
+            return (event.isPrintingKey && event.device?.supportsSource(android.view.InputDevice.SOURCE_DPAD)!=true) || event.keyCode in setOf(
                 KeyEvent.KEYCODE_HOME,KeyEvent.KEYCODE_BACK,KeyEvent.KEYCODE_DPAD_UP,
                 KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,
                 KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_NUMPAD_ENTER,
@@ -44,6 +44,8 @@ class RemoteBindings(context:Context) {
             else -> null
         }
     }.distinct().sorted()
-    fun remove(id:String){prefs.edit().remove(field(id,false)).remove(field(id,true)).apply()}
+    fun name(id:String,index:Int=0):String = prefs.getString(id+":name",null) ?: if(index>0)"Кнопка $index" else "Кнопка пульта"
+    fun setName(id:String,name:String){prefs.edit().putString(id+":name",name).apply()}
+    fun remove(id:String){prefs.edit().remove(field(id,false)).remove(field(id,true)).remove(id+":name").apply()}
     fun clear(){prefs.edit().clear().apply()}
 }

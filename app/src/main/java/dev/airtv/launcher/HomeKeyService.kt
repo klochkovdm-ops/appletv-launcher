@@ -35,7 +35,7 @@ class HomeKeyService : AccessibilityService() {
             launchPanel()
         }
     }
-    override fun onServiceConnected(){super.onServiceConnected();active=this}
+    override fun onServiceConnected(){super.onServiceConnected();serviceInfo=serviceInfo.apply{flags=flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS};active=this}
     private fun launchPanel(){
         try{
             startActivity(Intent(this,MainActivity::class.java).setAction(OPEN_PANEL)
