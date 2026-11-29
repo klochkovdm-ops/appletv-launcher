@@ -69,16 +69,40 @@ class MainActivity : Activity() {
         return found.values.sortedWith(compareBy<App>{ val i=saved.indexOf(it.pkg); if(i<0) Int.MAX_VALUE else i }.thenComparator { a,b -> compareValuesBy(a,b,{ val i=order.indexOf(it.title.lowercase(Locale.ROOT)); if(i<0) 99 else i },{it.title.lowercase(Locale.ROOT)}) })
         /* return found.values.sortedWith(compareBy<App>{ val i=order.indexOf(it.title.lowercase(Locale.ROOT)); if(i<0) 99 else i }.thenBy{it.title.lowercase(Locale.ROOT)}) */
     }
+    // Static, staggered circular pattern inspired by the original Google TV promo background.
+    // No image allocation or animation; geometry is derived from display size.
     private inner class Ambient: View(this@MainActivity){
-        private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        private val base=Paint(Paint.ANTI_ALIAS_FLAG)
+        private val circle=Paint(Paint.ANTI_ALIAS_FLAG)
+        private var diameter=1f
         override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
             super.onSizeChanged(w,h,oldw,oldh)
-            if(w>0 && h>0) paint.shader=LinearGradient(0f,0f,w.toFloat(),h.toFloat(),intArrayOf(c("#101721"),c("#1D3450"),c("#101925")),null,Shader.TileMode.CLAMP)
+            if(w<=0 || h<=0)return
+            diameter=w*.108f
+            base.shader=LinearGradient(0f,0f,w.toFloat(),h.toFloat(),intArrayOf(c("#111A25"),c("#192735"),c("#182A3B")),null,Shader.TileMode.CLAMP)
+            circle.shader=LinearGradient(0f,0f,w.toFloat(),h*.75f,intArrayOf(c("#253442"),c("#30465B"),c("#3D5872")),null,Shader.TileMode.CLAMP)
         }
-        override fun onDraw(canvas:Canvas){canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),paint)}
+        override fun onDraw(canvas:Canvas){
+            val w=width.toFloat();val h=height.toFloat()
+            if(w<=0f || h<=0f)return
+            canvas.drawRect(0f,0f,w,h,base)
+            val r=diameter*.49f
+            val stepX=diameter*1.83f
+            val stepY=diameter*.55f
+            var row=0
+            var y=-diameter*.13f
+            while(y<h+r){
+                var x=if(row%2==0) -diameter*.04f else stepX*.5f-diameter*.04f
+                while(x<w+r){
+                    canvas.drawCircle(x,y,r,circle)
+                    x+=stepX
+                }
+                row++;y+=stepY
+            }
+        }
     }
     private fun pill(text:String, action:()->Unit)=label(text,15).apply{
-        id=View.generateViewId();gravity=Gravity.CENTER;setPadding(dp(16),0,dp(16),0);isFocusable=true;isClickable=true
+        id=View.generateViewId();gravity=Gravity.CENTER;setPadding(dp(8),0,dp(8),0);isFocusable=true;isClickable=true
         typeface=Typeface.create("sans-serif-medium",0)
         fun style(f:Boolean)=GradientDrawable().apply{cornerRadius=dp(22).toFloat();setColor(if(f)c("#D6E9FF") else c("#30465D"));if(f)setStroke(dp(2),c("#F0F7FF"))}
         background=style(false)
@@ -99,8 +123,8 @@ class MainActivity : Activity() {
         bar.addView(settingsButton,LinearLayout.LayoutParams(dp(45),dp(36)).apply{marginEnd=dp(6)})
         bar.addView(updateButton,LinearLayout.LayoutParams(dp(45),dp(36)))
         bar.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
-        clock=label("",16,c("#EAF3FF"));bar.addView(clock)
-        bar.addView(label("  |  AirTV",16,c("#EAF3FF")))
+        clock=label("",28,c("#F3F7FC")).apply{typeface=Typeface.create("sans-serif-medium",0);includeFontPadding=false};bar.addView(clock)
+        bar.addView(label("   |   AirTV",18,c("#EAF3FF")).apply{typeface=Typeface.create("sans-serif-medium",0)})
         root.addView(bar,LinearLayout.LayoutParams(-1,dp(48)))
         scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;clipToPadding=false;clipChildren=false}
         val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false;setPadding(0,dp(16),0,dp(12))}
