@@ -37,9 +37,8 @@ class MainActivity : Activity() {
     private var moving: String? = null
     private lateinit var clock: TextView
     private lateinit var scroll: ScrollView
-    private var rowGap=0
+    private var rowStride=0
     private var rowsOnScreen=1
-    private var tileHeight=0
     private var firstVisibleRow=0
     private var selected = ""
     private val prefs by lazy { getSharedPreferences("airtv",0) }
@@ -118,7 +117,7 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         val frame=FrameLayout(this)
         backdrop=Ambient();frame.addView(backdrop,FrameLayout.LayoutParams(-1,-1))
-        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(36),dp(20),dp(36),dp(28));clipChildren=false;clipToPadding=false}
+        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(36),dp(20),dp(36),dp(36));clipChildren=false;clipToPadding=false}
         val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;clipChildren=false}
         val home=label("Главная",15).apply{gravity=Gravity.CENTER;typeface=Typeface.create("sans-serif-medium",0);background=bg(c("#4C7195"),c("#37536D"),22);setPadding(dp(16),0,dp(16),0)}
         bar.addView(home,LinearLayout.LayoutParams(-2,dp(36)).apply{marginEnd=dp(8)})
@@ -134,7 +133,7 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled=false;clipToPadding=true;clipChildren=true
             overScrollMode=View.OVER_SCROLL_NEVER;isFocusable=false
             isSmoothScrollingEnabled=false
-            setPadding(0,dp(16),0,dp(16))
+            setPadding(0,0,0,0)
         }
         grid=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false}
         scroll.addView(grid,FrameLayout.LayoutParams(-1,-2))
@@ -147,7 +146,7 @@ class MainActivity : Activity() {
         grid.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->
             val focused=tiles.firstOrNull{it.hasFocus()}
             if(focused!=null)revealTile(focused)
-            else scroll.scrollTo(0,firstVisibleRow*(tileHeight+rowGap))
+            else scroll.scrollTo(0,firstVisibleRow*rowStride)
         }
         frame.addView(root,FrameLayout.LayoutParams(-1,-1));setContentView(frame)
     }
@@ -232,9 +231,9 @@ class MainActivity : Activity() {
         private val rect=RectF()
         override fun onDraw(canvas:Canvas){
             rect.set(inset.toFloat(),inset.toFloat(),(width-inset).toFloat(),(height-inset).toFloat())
-            for(i in 6 downTo 1){
-                paint.strokeWidth=dp(i*3).toFloat()
-                paint.color=Color.argb(4+(6-i)*5,170,210,255)
+            for(i in 5 downTo 1){
+                paint.strokeWidth=dp(i*2).toFloat()
+                paint.color=Color.argb(5+(5-i)*6,170,210,255)
                 canvas.drawRoundRect(rect,dp(8).toFloat(),dp(8).toFloat(),paint)
             }
         }
@@ -244,7 +243,7 @@ class MainActivity : Activity() {
         if(!box.hasFocus() || !box.isAttachedToWindow)return
         val row=box.parent as? View ?: return
         val index=grid.indexOfChild(row)
-        val stride=tileHeight+rowGap
+        val stride=rowStride
         if(index<0 || stride<=0 || scroll.height<=0)return
         val maxFirst=(grid.childCount-rowsOnScreen).coerceAtLeast(0)
         firstVisibleRow=when{
@@ -260,7 +259,7 @@ class MainActivity : Activity() {
             id=View.generateViewId();isFocusable=true;isClickable=true;clipChildren=false;clipToPadding=false
         }
         val (a,b)=palette(app)
-        val inset=dp(10)
+        val inset=dp(8)
         val glow=FocusGlow(inset).apply{alpha=0f;isFocusable=false;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
         box.addView(glow,FrameLayout.LayoutParams(width+2*inset,h+2*inset,Gravity.CENTER))
         val card=FrameLayout(this).apply{
@@ -279,7 +278,7 @@ class MainActivity : Activity() {
         }
         border.background=stroke(false)
         box.setOnFocusChangeListener{_,f->
-            val scale=if(f)1.075f else 1f
+            val scale=if(f)1.06f else 1f
             card.animate().cancel()
             card.animate().scaleX(scale).scaleY(scale).setInterpolator(android.view.animation.DecelerateInterpolator()).setDuration(190).start()
             glow.animate().cancel()
@@ -352,34 +351,35 @@ class MainActivity : Activity() {
         grid.removeAllViews()
         tiles.clear()
         val available=apps().filter{it.pkg !in hidden}
-        val side=dp(8)
-        val width=((scroll.width-side*10)/5).coerceAtLeast(dp(60))
-        val height=(width*9/16).coerceAtLeast(dp(40))
-        // The visible content is exactly N complete rows and N-1 gaps.
-        // Left/right outer margins: 36+8dp. Bottom: 28+16dp.
-        val edge=dp(16)
-        val room=(scroll.height-2*edge).coerceAtLeast(1)
-        val minGap=dp(16)
-        rowsOnScreen=((room+minGap)/(height+minGap)).coerceAtLeast(1)
-        tileHeight=height
-        rowGap=if(rowsOnScreen>1)((room-rowsOnScreen*height)/(rowsOnScreen-1)).coerceAtLeast(minGap) else minGap
-        val used=rowsOnScreen*height+(rowsOnScreen-1)*rowGap
-        // Put rounding remainder above the first row, preserving the bottom safe margin.
-        val remainder=(room-used).coerceAtLeast(0)
-        scroll.setPadding(0,edge+remainder,0,edge)
+        // Reserve four full row slots, including the focus halo on both sides.
+        // The fifth row is never partially displayed at a settled D-pad position.
+        val edge=dp(10)
+        val minColumnGap=dp(12)
+        val maxWidth=((scroll.width-2*edge-4*minColumnGap)/5).coerceAtLeast(1)
+        val maxHeight=(maxWidth*9/16).coerceAtLeast(1)
+        rowsOnScreen=4
+        // On very short windows prefer readable cards instead of forcing four rows.
+        while(rowsOnScreen>1 && scroll.height/rowsOnScreen < dp(56)+2*edge) rowsOnScreen--
+        rowStride=(scroll.height/rowsOnScreen).coerceAtLeast(1)
+        val height=minOf(maxHeight,(rowStride-2*edge).coerceAtLeast(1))
+        val width=minOf(maxWidth,(height*16/9).coerceAtLeast(1))
+        // Spread columns across the available width, maintaining equal edge insets.
+        val free=(scroll.width-2*edge-5*width).coerceAtLeast(0)
+        val remainder=scroll.height-rowsOnScreen*rowStride
+        scroll.setPadding(0,remainder.coerceAtLeast(0),0,0)
         firstVisibleRow=firstVisibleRow.coerceIn(0,((available.size+4)/5-rowsOnScreen).coerceAtLeast(0))
         var first:View?=null
         var restore:View?=null
         for(start in available.indices step 5){
-            val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.START;clipChildren=false;clipToPadding=false}
-            for(app in available.subList(start,minOf(start+5,available.size))){
+            val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.START or Gravity.CENTER_VERTICAL;clipChildren=false;clipToPadding=false}
+            for((column,app) in available.subList(start,minOf(start+5,available.size)).withIndex()){
                 val view=tile(app,width,height)
                 tiles.add(view)
-                row.addView(view,LinearLayout.LayoutParams(width,height).apply{setMargins(side,0,side,0)})
+                row.addView(view,LinearLayout.LayoutParams(width,height).apply{leftMargin=if(column==0)edge else (free*column/4)-(free*(column-1)/4)})
                 if(first==null)first=view
                 if(app.pkg==selected)restore=view
             }
-            grid.addView(row,LinearLayout.LayoutParams(-1,height).apply{bottomMargin=if(start+5<available.size)rowGap else 0})
+            grid.addView(row,LinearLayout.LayoutParams(-1,rowStride))
         }
         for((i,v) in tiles.withIndex()){v.nextFocusUpId=if(i<5) (if(i<2)settingsButton.id else updateButton.id) else tiles[i-5].id;v.nextFocusDownId=if((i/5+1)*5<tiles.size) tiles[minOf(i+5,tiles.lastIndex)].id else v.id;v.nextFocusLeftId=if(i%5>0)tiles[i-1].id else v.id;v.nextFocusRightId=if(i%5<4)tiles.getOrNull(i+1)?.id?:v.id else v.id}
         settingsButton.nextFocusDownId=tiles.firstOrNull()?.id?:updateButton.id
