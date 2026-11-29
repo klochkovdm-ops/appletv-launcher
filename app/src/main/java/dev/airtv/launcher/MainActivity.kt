@@ -248,10 +248,39 @@ class MainActivity : Activity() {
         return box
     }
     private fun openSettings(intent:Intent){try{startActivity(intent)}catch(_:Exception){Toast.makeText(this,"Недоступно на этой приставке",Toast.LENGTH_SHORT).show()}}
+    private fun isDefaultHome():Boolean {
+        return if(android.os.Build.VERSION.SDK_INT>=29){
+            val roles=getSystemService(android.app.role.RoleManager::class.java)
+            roles!=null && roles.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME) && roles.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)
+        }else{
+            packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName==packageName
+        }
+    }
+    private fun chooseHome(){
+        try{
+            if(android.os.Build.VERSION.SDK_INT>=29){
+                val roles=getSystemService(android.app.role.RoleManager::class.java)
+                if(roles!=null && roles.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME) && !roles.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)){
+                    startActivityForResult(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME),42)
+                    return
+                }
+            }
+            openSettings(Intent(android.provider.Settings.ACTION_HOME_SETTINGS))
+        }catch(_:Exception){openSettings(Intent(android.provider.Settings.ACTION_HOME_SETTINGS))}
+    }
+    @Deprecated("Legacy back handling for target SDK 32")
+    override fun onBackPressed(){
+        if(moving!=null){moving=null;refreshGrid();return}
+        if(isDefaultHome()){
+            (tiles.firstOrNull()?:updateButton).requestFocus()
+            return
+        }
+        super.onBackPressed()
+    }
     private fun controls(){
-        val names=arrayOf("Показать скрытые приложения","Wi-Fi","Bluetooth","Звук","Настройки приставки")
+        val names=arrayOf("Показать скрытые приложения","Wi-Fi","Bluetooth","Звук","Настройки приставки",if(isDefaultHome())"Основной лаунчер: AirTV" else "Сделать AirTV основным лаунчером")
         val actions=arrayOf(android.provider.Settings.ACTION_WIFI_SETTINGS,android.provider.Settings.ACTION_BLUETOOTH_SETTINGS,android.provider.Settings.ACTION_SOUND_SETTINGS,android.provider.Settings.ACTION_SETTINGS)
-        AlertDialog.Builder(this).setTitle("Пункт управления").setItems(names){_,i->if(i==0){prefs.edit().remove("hidden").apply();refreshGrid()} else openSettings(Intent(actions[i-1]))}.setNegativeButton("Закрыть",null).show()
+        AlertDialog.Builder(this).setTitle("Пункт управления").setItems(names){_,i->if(i==0){prefs.edit().remove("hidden").apply();refreshGrid()} else if(i==5)chooseHome() else openSettings(Intent(actions[i-1]))}.setNegativeButton("Закрыть",null).show()
     }
     override fun onResume(){
         super.onResume()
