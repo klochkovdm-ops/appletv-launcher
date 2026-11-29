@@ -26,16 +26,12 @@ import java.util.Locale
 class MainActivity : Activity() {
     private fun dp(n: Int) = (resources.displayMetrics.density*n).toInt()
     private lateinit var grid: LinearLayout
-    private lateinit var shelf: LinearLayout
     private lateinit var backdrop: Ambient
-    private lateinit var heroIcon: ImageView
     private lateinit var updateButton: TextView
     private lateinit var settingsButton: TextView
     private val hidden get() = prefs.getStringSet("hidden",emptySet())!!.toSet()
     private val tiles = mutableListOf<View>()
     private var moving: String? = null
-    private lateinit var hero: TextView
-    private lateinit var subtitle: TextView
     private lateinit var clock: TextView
     private lateinit var scroll: ScrollView
     private var selected = ""
@@ -65,21 +61,23 @@ class MainActivity : Activity() {
                 found[pkg]=App(pkg,info.loadLabel(packageManager).toString(),Intent(Intent.ACTION_MAIN).addCategory(category).setClassName(pkg,info.activityInfo.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
-        val order=listOf("lampa","lampan tv","youtube","rutube","яндекс")
+        val order=listOf("youtube","lampa","lampan tv","rutube","google play store","rustore","torserve matrix","vlc")
         val saved=prefs.getString("order","")!!.split("|")
         return found.values.sortedWith(compareBy<App>{ val i=saved.indexOf(it.pkg); if(i<0) Int.MAX_VALUE else i }.thenComparator { a,b -> compareValuesBy(a,b,{ val i=order.indexOf(it.title.lowercase(Locale.ROOT)); if(i<0) 99 else i },{it.title.lowercase(Locale.ROOT)}) })
         /* return found.values.sortedWith(compareBy<App>{ val i=order.indexOf(it.title.lowercase(Locale.ROOT)); if(i<0) 99 else i }.thenBy{it.title.lowercase(Locale.ROOT)}) */
     }
     private inner class Ambient: View(this@MainActivity){
-        var tint=c("#354B73")
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(canvas:Canvas){
             val w=width.toFloat();val h=height.toFloat()
             if(w<=0||h<=0)return
-            paint.shader=LinearGradient(0f,0f,w,h,intArrayOf(c("#202B40"),c("#111827"),c("#080C15")),null,Shader.TileMode.CLAMP)
+            paint.shader=LinearGradient(0f,0f,w,h,intArrayOf(c("#151C29"),c("#10151E"),c("#080B11")),null,Shader.TileMode.CLAMP)
             canvas.drawRect(0f,0f,w,h,paint)
-            paint.shader=RadialGradient(w*.76f,h*.12f,w*.65f,intArrayOf(tint,Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+            paint.shader=RadialGradient(w*.76f,h*.12f,w*.65f,intArrayOf(c("#29374C"),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
             canvas.drawRect(0f,0f,w,h,paint)
+            paint.shader=LinearGradient(0f,h*.2f,w,h,intArrayOf(0x00384963,0x40384963,0x00202B40),null,Shader.TileMode.CLAMP)
+            val wave=android.graphics.Path().apply{moveTo(0f,h*.72f);cubicTo(w*.32f,h*.05f,w*.64f,h*.95f,w,h*.35f);lineTo(w,h*.58f);cubicTo(w*.67f,h*1.1f,w*.35f,h*.30f,0f,h*.94f);close()}
+            canvas.drawPath(wave,paint)
             paint.shader=null
         }
     }
@@ -105,16 +103,6 @@ class MainActivity : Activity() {
         root.addView(bar,LinearLayout.LayoutParams(-1,dp(50)))
         scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;clipToPadding=false;clipChildren=false}
         val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false}
-        shelf=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),0,dp(20),0)}
-        val words=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL}
-        subtitle=label("ДОМА",13,c("#AABBD3")).apply{letterSpacing=.18f}
-        hero=label("AirTV",42).apply{typeface=Typeface.create("sans-serif-light",0);maxLines=1}
-        words.addView(subtitle);words.addView(hero)
-        words.addView(label("OK — открыть   ·   Удержание OK — изменить",13,c("#AABBD3")))
-        shelf.addView(words,LinearLayout.LayoutParams(0,-1,1f))
-        heroIcon=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;alpha=.95f}
-        shelf.addView(heroIcon,LinearLayout.LayoutParams(dp(160),dp(110)))
-        content.addView(shelf,LinearLayout.LayoutParams(-1,(resources.displayMetrics.heightPixels*.23f).toInt().coerceAtLeast(dp(100))))
         grid=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false}
         content.addView(grid);scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         frame.addView(root,FrameLayout.LayoutParams(-1,-1));setContentView(frame)
@@ -122,51 +110,47 @@ class MainActivity : Activity() {
     private fun palette(app:App):Pair<Int,Int>{
         val s=app.title.lowercase(Locale.ROOT)
         return when {
-            s.contains("youtube")->c("#F7F7F7") to c("#DADDE2")
+            s.contains("youtube")->c("#191919") to c("#090909")
             s=="lampa"->c("#263849") to c("#101820")
             s.contains("lampan")->c("#256E65") to c("#143B38")
             s.contains("rutube")->c("#172B54") to c("#080D1D")
             s.contains("vlc")->c("#F69A25") to c("#C35A0C")
-            s.contains("torr")->c("#255E83") to c("#16334E")
+            s.contains("torr") || s.contains("torserve")->c("#224A39") to c("#142B24")
             s.contains("rustore")->c("#285CDB") to c("#183599")
-            s.contains("яндекс")->c("#F5F5F5") to c("#D5D5D5")
+            s.contains("яндекс")->c("#343946") to c("#21242C")
             else->c("#424650") to c("#24262D")
         }
     }
-    private fun focusApp(app:App){
-        selected=app.pkg;hero.text=app.title
-        subtitle.text=if(moving==null)"ПРИЛОЖЕНИЯ" else "ПЕРЕМЕЩЕНИЕ"
-        val (a,b)=palette(app)
-        backdrop.tint=Color.rgb((Color.red(a)*.45).toInt(),(Color.green(a)*.45).toInt(),(Color.blue(a)*.45).toInt())
-        backdrop.invalidate()
-        try{heroIcon.setImageDrawable(packageManager.getApplicationIcon(app.pkg))}catch(_:Exception){heroIcon.setImageDrawable(null)}
-    }
-    private fun tile(app:App,width:Int):View{
-        val h=(width*.60f).toInt()
+    private fun focusApp(app:App){ selected=app.pkg }
+    private fun tile(app:App,width:Int,h:Int):View{
         val box=LinearLayout(this).apply{id=View.generateViewId();orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;isFocusable=true;isClickable=true;clipChildren=false;clipToPadding=false}
         val (a,b)=palette(app)
         val card=FrameLayout(this).apply{background=bg(a,b,14);clipToOutline=true}
         val icon=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;try{setImageDrawable(packageManager.getApplicationIcon(app.pkg))}catch(_:Exception){setImageResource(android.R.drawable.sym_def_app_icon)}}
-        val banner=try{packageManager.getApplicationBanner(app.pkg)}catch(_:Exception){null}
-        if(banner!=null){
-            val image=ImageView(this).apply{setImageDrawable(banner);scaleType=ImageView.ScaleType.FIT_CENTER;setPadding(dp(5),dp(5),dp(5),dp(5))}
-            card.addView(image,FrameLayout.LayoutParams(-1,-1))
-        }else{
-            card.addView(icon,FrameLayout.LayoutParams((h*.68).toInt(),(h*.68).toInt(),Gravity.CENTER))
+        val brand=LinearLayout(this).apply{
+            orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER
+            setPadding(dp(10),dp(6),dp(10),dp(6))
         }
-        val shine=View(this).apply{background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0x25FFFFFF,0x00FFFFFF,0x15000000))}
-        card.addView(shine,FrameLayout.LayoutParams(-1,-1))
+        val iconSize=(h*.47f).toInt().coerceAtLeast(dp(20))
+        brand.addView(icon,LinearLayout.LayoutParams(iconSize,iconSize))
+        val name=label(app.title,16).apply{
+            typeface=Typeface.create("sans-serif-medium",0)
+            gravity=Gravity.CENTER_VERTICAL
+            maxLines=2
+            ellipsize=android.text.TextUtils.TruncateAt.END
+        }
+        brand.addView(name,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(8)})
+        card.addView(brand,FrameLayout.LayoutParams(-1,-1))
+        box.contentDescription=app.title
         val border=View(this)
         card.addView(border,FrameLayout.LayoutParams(-1,-1))
         box.addView(card,LinearLayout.LayoutParams(width,h))
-        val title=label(app.title,13).apply{gravity=Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;alpha=0f}
-        box.addView(title,LinearLayout.LayoutParams(width,dp(25)))
         box.setOnFocusChangeListener{_,f->
-            card.animate().scaleX(if(f)1.09f else 1f).scaleY(if(f)1.09f else 1f).setDuration(160).start()
+            card.animate().cancel()
+            card.animate().scaleX(if(f)1.04f else 1f).scaleY(if(f)1.04f else 1f).setInterpolator(android.view.animation.DecelerateInterpolator()).setDuration(180).start()
             card.elevation=if(f)dp(15).toFloat() else dp(2).toFloat()
             box.translationZ=if(f)dp(16).toFloat() else 0f
-            border.background=GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(Color.TRANSPARENT);setStroke(dp(if(f)2 else 1),if(f)Color.WHITE else 0x22FFFFFF)}
-            title.alpha=if(f)1f else 0f
+            border.background=GradientDrawable().apply{cornerRadius=dp(14).toFloat();setColor(Color.TRANSPARENT);setStroke(dp(if(f)2 else 1),if(f)c("#DDEAFF") else 0x22FFFFFF)}
             if(f)focusApp(app)
         }
         box.setOnClickListener{if(moving!=null){moving=null;refreshGrid()}else try{startActivity(app.intent)}catch(_:Exception){Toast.makeText(this,"Не удалось открыть приложение",Toast.LENGTH_SHORT).show()}}
@@ -203,12 +187,14 @@ class MainActivity : Activity() {
         tiles.clear()
         val available=apps().filter{it.pkg !in hidden}
         val width=((resources.displayMetrics.widthPixels-dp(80)-dp(16)*5)/5).coerceAtLeast(dp(60))
+        val availableHeight=resources.displayMetrics.heightPixels-dp(14+12+50)
+        val height=minOf((width*.60f).toInt(),(availableHeight-dp(12)*3)/3).coerceAtLeast(dp(40))
         var first:View?=null
         var restore:View?=null
         for(start in available.indices step 5){
             val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.START;clipChildren=false;clipToPadding=false;setPadding(0,dp(5),0,dp(7))}
             for(app in available.subList(start,minOf(start+5,available.size))){
-                val view=tile(app,width)
+                val view=tile(app,width,height)
                 tiles.add(view)
                 row.addView(view,LinearLayout.LayoutParams(width,-2).apply{setMargins(dp(8),0,dp(8),0)})
                 if(first==null)first=view
