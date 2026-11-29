@@ -42,6 +42,8 @@ class MainActivity : Activity() {
     private var firstVisibleRow=0
     private var selected = ""
     private var quickPanel: android.app.Dialog? = null
+    private var captureDialog: AlertDialog? = null
+    private val remoteBindings by lazy { RemoteBindings(this) }
     private val prefs by lazy { getSharedPreferences("airtv",0) }
     private var checked = false
     private val updater by lazy { Updater(this) }
@@ -408,7 +410,8 @@ class MainActivity : Activity() {
         }
         item("Показывать скрытые приложения",""){prefs.edit().remove("hidden").apply();refreshGrid()}
         item(if(isDefaultHome())"Основной лаунчер: AirTV" else "Сделать AirTV основным лаунчером",""){chooseHome()}
-        settings("Длительное нажатие Home",if(HomeKeyService.isActive())"Обработчик подключен" else "Необязательно: включить службу AirTV",android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        item("Настройка пульта",if(HomeKeyService.isActive())"Назначения кнопок: "+remoteBindings.keys().size else "Подключить службу AirTV"){remoteSettings()}
+        settings("Служба пульта и Home",if(HomeKeyService.isActive())"Обработчик подключен" else "Необязательно: включить службу AirTV",android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
         item("Закрыть",""){}
         for((index,v) in entries.withIndex()){
             v.nextFocusUpId=entries.getOrNull(index-1)?.id?:v.id
@@ -428,6 +431,76 @@ class MainActivity : Activity() {
             decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         }
         entries.firstOrNull()?.requestFocus()
+    }
+    private fun remoteSettings(){
+        if(isFinishing || isDestroyed)return
+        val ids=remoteBindings.keys()
+        val rows=mutableListOf("Добавить кнопку",if(HomeKeyService.isActive())"Служба пульта включена" else "Включить службу AirTV")
+        for(id in ids){
+            rows.add(RemoteBindings.label(id)+"\nКороткое: "+remoteAppName(remoteBindings.get(id,false))+"  •  Долгое: "+remoteAppName(remoteBindings.get(id,true)))
+        }
+        rows.add("Сбросить все назначения")
+        AlertDialog.Builder(this).setTitle("Настройка пульта")
+            .setItems(rows.toTypedArray()){_,index->
+                when{
+                    index==0 -> captureRemoteKey()
+                    index==1 -> openSettings(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    index==rows.lastIndex -> AlertDialog.Builder(this).setTitle("Сбросить назначения?")
+                        .setMessage("Кнопки вернутся к заводскому поведению. Home и его панель останутся без изменений.")
+                        .setPositiveButton("Сбросить"){_,_->remoteBindings.clear();remoteSettings()}
+                        .setNegativeButton("Отмена"){_,_->remoteSettings()}.show()
+                    else -> editRemoteKey(ids[index-2])
+                }
+            }.setNegativeButton("Назад"){_,_->controls()}.show()
+    }
+    private fun remoteAppName(pkg:String?):String{
+        if(pkg==null)return "Не задано"
+        return apps().firstOrNull{it.pkg==pkg}?.title ?: "Недоступно ($pkg)"
+    }
+    private fun captureRemoteKey(){
+        if(!HomeKeyService.isActive()){
+            AlertDialog.Builder(this).setTitle("Нужна служба AirTV")
+                .setMessage("Включите AirTV — настройка пульта в специальных возможностях, затем вернитесь и нажмите «Добавить кнопку».")
+                .setPositiveButton("Открыть настройки"){_,_->openSettings(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))}
+                .setNegativeButton("Назад"){_,_->remoteSettings()}.show()
+            return
+        }
+        val dialog=AlertDialog.Builder(this).setTitle("Нажмите кнопку пульта")
+            .setMessage("Нажмите и отпустите кнопку Netflix, Prime Video или другую свободную кнопку. Стрелки, OK, Home, Назад, громкость и питание защищены. Если приставка не передает событие, кнопка не определится.")
+            .setNegativeButton("Отмена"){_,_->remoteSettings()}.create()
+        captureDialog=dialog
+        dialog.setOnDismissListener{HomeKeyService.endCapture();if(captureDialog===dialog)captureDialog=null}
+        dialog.show()
+        if(!HomeKeyService.beginCapture{key->
+            if(dialog.isShowing && !isFinishing && !isDestroyed){dialog.dismiss();editRemoteKey(key)}
+        }){
+            dialog.dismiss()
+            Toast.makeText(this,"Служба пульта недоступна",Toast.LENGTH_SHORT).show()
+        }
+    }
+    private fun editRemoteKey(key:String){
+        val short=remoteBindings.get(key,false)
+        val long=remoteBindings.get(key,true)
+        val options=arrayOf("Короткое нажатие: "+remoteAppName(short),"Длительное нажатие: "+remoteAppName(long),"Сбросить эту кнопку")
+        AlertDialog.Builder(this).setTitle(RemoteBindings.label(key))
+            .setItems(options){_,index->
+                when(index){
+                    0,1 -> chooseRemoteApp(key,index==1)
+                    2 -> {remoteBindings.remove(key);remoteSettings()}
+                }
+            }.setNegativeButton("Назад"){_,_->remoteSettings()}.show()
+    }
+    private fun chooseRemoteApp(key:String,long:Boolean){
+        val available=apps().sortedBy{it.title.lowercase(Locale.getDefault())}
+        val choices=(listOf("Не назначать")+available.map{it.title}).toTypedArray()
+        val current=remoteBindings.get(key,long)
+        val checked=if(current==null)0 else available.indexOfFirst{it.pkg==current}+1
+        AlertDialog.Builder(this).setTitle(if(long)"Длительное нажатие" else "Короткое нажатие")
+            .setSingleChoiceItems(choices,checked){dialog,index->
+                remoteBindings.set(key,long,if(index==0)null else available[index-1].pkg)
+                dialog.dismiss()
+                editRemoteKey(key)
+            }.setNegativeButton("Назад"){_,_->editRemoteKey(key)}.show()
     }
     override fun onResume(){
         super.onResume()
@@ -478,5 +551,5 @@ class MainActivity : Activity() {
         target.requestFocus()
         if(target!==updateButton)scroll.post{revealTile(target)} else scroll.scrollTo(0,0)
     }
-    override fun onPause(){handler.removeCallbacks(tick);super.onPause()}
+    override fun onPause(){handler.removeCallbacks(tick);captureDialog?.dismiss();HomeKeyService.endCapture();super.onPause()}
 }

@@ -6,20 +6,27 @@ import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import android.widget.Toast
 
-/**
- * Optional remote helper. Only filters KEYCODE_HOME; never reads window content.
- * Short press retains the system HOME action. Long press opens the AirTV panel.
- * Some firmware consumes HOME before accessibility, so the gear remains available.
- */
+/** Optional key filter. No window content is requested or read. */
 class HomeKeyService : AccessibilityService() {
     companion object {
         const val OPEN_PANEL="dev.airtv.launcher.OPEN_PANEL"
         private var active:HomeKeyService?=null
         fun isActive()=active!=null
-        fun showPowerDialog()=active?.performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)?:false
+        fun showPowerDialog()=active?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)?:false
+        fun beginCapture(callback:(String)->Unit):Boolean{
+            val service=active?:return false
+            service.capture=callback
+            return true
+        }
+        fun endCapture(){active?.capture=null}
     }
     private val handler=Handler(Looper.getMainLooper())
+    private val bindings by lazy { RemoteBindings(this) }
+    private var capture:((String)->Unit)?=null
+    private val capturingKeys=mutableSetOf<String>()
+    private val heldKeys=mutableMapOf<String,Long>()
     private var pressed=false
     private var opened=false
     private val longPress=Runnable{
@@ -35,11 +42,18 @@ class HomeKeyService : AccessibilityService() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }catch(_:Exception){}
     }
-    override fun onKeyEvent(event:KeyEvent):Boolean{
-        if(event.keyCode!=KeyEvent.KEYCODE_HOME)return false
+    private fun launchPackage(pkg:String){
+        try{
+            val intent=packageManager.getLeanbackLaunchIntentForPackage(pkg)
+                ?:packageManager.getLaunchIntentForPackage(pkg)
+            if(intent==null){Toast.makeText(this,"Приложение недоступно",Toast.LENGTH_SHORT).show();return}
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }catch(_:Exception){Toast.makeText(this,"Не удалось открыть приложение",Toast.LENGTH_SHORT).show()}
+    }
+    private fun handleHome(event:KeyEvent):Boolean{
         when(event.action){
             KeyEvent.ACTION_DOWN -> {
-                if(!pressed){pressed=true;opened=false;handler.postDelayed(longPress,550L)}
+                if(!pressed){pressed=true;opened=false;handler.postDelayed(longPress,RemoteBindings.HOLD_MS)}
                 return true
             }
             KeyEvent.ACTION_UP -> {
@@ -47,7 +61,7 @@ class HomeKeyService : AccessibilityService() {
                 val wasPressed=pressed
                 pressed=false
                 if(wasPressed && !opened && !event.isCanceled){
-                    if(event.eventTime-event.downTime>=550L)launchPanel()
+                    if(event.eventTime-event.downTime>=RemoteBindings.HOLD_MS)launchPanel()
                     else performGlobalAction(GLOBAL_ACTION_HOME)
                 }
                 opened=false
@@ -56,7 +70,43 @@ class HomeKeyService : AccessibilityService() {
         }
         return false
     }
+    override fun onKeyEvent(event:KeyEvent):Boolean{
+        if(event.keyCode==KeyEvent.KEYCODE_HOME)return handleHome(event)
+        if(RemoteBindings.protected(event))return false
+        val key=RemoteBindings.id(event)
+        when(event.action){
+            KeyEvent.ACTION_DOWN -> {
+                if(key in capturingKeys || key in heldKeys)return true
+                if(capture!=null){
+                    if(event.repeatCount==0)capturingKeys.add(key)
+                    return true
+                }
+                if(!bindings.has(key))return false
+                if(event.repeatCount==0)heldKeys[key]=event.downTime
+                return true
+            }
+            KeyEvent.ACTION_UP -> {
+                if(capturingKeys.remove(key)){
+                    val callback=capture
+                    if(callback!=null && !event.isCanceled){
+                        capture=null
+                        handler.post{callback(key)}
+                    }
+                    return true
+                }
+                val start=heldKeys.remove(key)?:return false
+                if(!event.isCanceled){
+                    val short=bindings.get(key,false)
+                    val long=bindings.get(key,true)
+                    val target=if(event.eventTime-start>=RemoteBindings.HOLD_MS)long?:short else short
+                    if(target!=null)launchPackage(target)
+                }
+                return true
+            }
+        }
+        return false
+    }
     override fun onAccessibilityEvent(event:AccessibilityEvent?){}
-    override fun onInterrupt(){handler.removeCallbacks(longPress);pressed=false;opened=false}
+    override fun onInterrupt(){handler.removeCallbacksAndMessages(null);pressed=false;opened=false;capture=null;capturingKeys.clear();heldKeys.clear()}
     override fun onDestroy(){onInterrupt();if(active===this)active=null;super.onDestroy()}
 }
