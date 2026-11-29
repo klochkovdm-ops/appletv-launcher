@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources><string name="home_key_service_description">Необязательная служба кнопки Home. Короткое нажатие возвращает домой, длительное открывает панель AirTV, если прошивка передает кнопку службе. Содержимое экрана не читается.</string></resources>

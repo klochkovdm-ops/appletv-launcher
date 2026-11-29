@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private var rowsOnScreen=1
     private var firstVisibleRow=0
     private var selected = ""
+    private var quickPanel: android.app.Dialog? = null
     private val prefs by lazy { getSharedPreferences("airtv",0) }
     private var checked = false
     private val updater by lazy { Updater(this) }
@@ -149,6 +150,7 @@ class MainActivity : Activity() {
             else scroll.scrollTo(0,firstVisibleRow*rowStride)
         }
         frame.addView(root,FrameLayout.LayoutParams(-1,-1));setContentView(frame)
+        if(intent.action==HomeKeyService.OPEN_PANEL) window.decorView.post{controls()}
     }
     private fun palette(app:App):Pair<Int,Int>{
         val s=app.title.lowercase(Locale.ROOT)
@@ -335,10 +337,97 @@ class MainActivity : Activity() {
         }
         super.onBackPressed()
     }
+    override fun onNewIntent(intent:Intent){
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if(intent.action==HomeKeyService.OPEN_PANEL) controls()
+        else quickPanel?.dismiss()
+    }
+    override fun dispatchKeyEvent(event:KeyEvent):Boolean{
+        if(event.keyCode==KeyEvent.KEYCODE_MENU || event.keyCode==KeyEvent.KEYCODE_SETTINGS){
+            if(event.action==KeyEvent.ACTION_UP) controls()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+    private fun networkStatus():String{
+        return try {
+            val cm=getSystemService(android.net.ConnectivityManager::class.java)
+            val caps=cm?.getNetworkCapabilities(cm.activeNetwork)
+            when{
+                caps==null -> "Нет активного подключения"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Подключено по Wi-Fi"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "Подключено по кабелю"
+                else -> "Сеть подключена"
+            }
+        }catch(_:Exception){"Настройки сети"}
+    }
     private fun controls(){
-        val names=arrayOf("Показать скрытые приложения","Wi-Fi","Bluetooth","Звук","Настройки приставки",if(isDefaultHome())"Основной лаунчер: AirTV" else "Сделать AirTV основным лаунчером")
-        val actions=arrayOf(android.provider.Settings.ACTION_WIFI_SETTINGS,android.provider.Settings.ACTION_BLUETOOTH_SETTINGS,android.provider.Settings.ACTION_SOUND_SETTINGS,android.provider.Settings.ACTION_SETTINGS)
-        AlertDialog.Builder(this).setTitle("Пункт управления").setItems(names){_,i->if(i==0){prefs.edit().remove("hidden").apply();refreshGrid()} else if(i==5)chooseHome() else openSettings(Intent(actions[i-1]))}.setNegativeButton("Закрыть",null).show()
+        if(isFinishing || isDestroyed || quickPanel?.isShowing==true)return
+        val dialog=android.app.Dialog(this)
+        quickPanel=dialog
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val panel=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(22),dp(22),dp(22),dp(18))
+            background=bg(c("#202C3B"),c("#131C29"),16)
+        }
+        panel.addView(label("Быстрые настройки",22,c("#F3F7FC")).apply{
+            typeface=Typeface.create("sans-serif-medium",0)
+        },LinearLayout.LayoutParams(-1,dp(36)))
+        panel.addView(label(SimpleDateFormat("EEEE, d MMMM  •  HH:mm",Locale("ru","RU")).format(Date()),13,c("#B9C9DB")),LinearLayout.LayoutParams(-1,dp(30)))
+        val listScroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;isFocusable=false;overScrollMode=View.OVER_SCROLL_NEVER}
+        val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(8),0,dp(4))}
+        val entries=mutableListOf<View>()
+        fun item(title:String,detail:String,action:()->Unit){
+            val v=TextView(this).apply{
+                text=if(detail.isBlank())title else "$title\n$detail"
+                textSize=16f;setTextColor(c("#F3F7FC"));gravity=Gravity.CENTER_VERTICAL
+                setPadding(dp(14),dp(5),dp(14),dp(5))
+                isFocusable=true;isClickable=true;id=View.generateViewId()
+                fun style(f:Boolean)=GradientDrawable().apply{
+                    cornerRadius=dp(10).toFloat()
+                    setColor(if(f)c("#D8E7F7") else c("#293747"))
+                    if(f)setStroke(dp(2),Color.WHITE)
+                }
+                background=style(false)
+                setOnFocusChangeListener{_,f->background=style(f);setTextColor(if(f)c("#17283A") else c("#F3F7FC"))}
+                setOnClickListener{dialog.dismiss();action()}
+            }
+            list.addView(v,LinearLayout.LayoutParams(-1,dp(if(detail.isBlank())42 else 55)).apply{bottomMargin=dp(7)})
+            entries.add(v)
+        }
+        fun settings(title:String,detail:String,action:String)=item(title,detail){openSettings(Intent(action))}
+        settings("Wi-Fi и сеть",networkStatus(),android.provider.Settings.ACTION_WIFI_SETTINGS)
+        settings("Bluetooth","Устройства и пульт",android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
+        settings("Звук","Аудиовыход и громкость",android.provider.Settings.ACTION_SOUND_SETTINGS)
+        settings("Изображение","Экран и параметры изображения",android.provider.Settings.ACTION_DISPLAY_SETTINGS)
+        settings("Настройки приставки","Системное меню",android.provider.Settings.ACTION_SETTINGS)
+        item("Питание","Системное меню питания (если доступно)"){
+            if(!HomeKeyService.showPowerDialog()) Toast.makeText(this,"Меню питания недоступно. Используйте кнопку питания пульта.",Toast.LENGTH_LONG).show()
+        }
+        item("Показывать скрытые приложения",""){prefs.edit().remove("hidden").apply();refreshGrid()}
+        item(if(isDefaultHome())"Основной лаунчер: AirTV" else "Сделать AirTV основным лаунчером",""){chooseHome()}
+        settings("Длительное нажатие Home",if(HomeKeyService.isActive())"Обработчик подключен" else "Необязательно: включить службу AirTV",android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        item("Закрыть",""){}
+        for((index,v) in entries.withIndex()){
+            v.nextFocusUpId=entries.getOrNull(index-1)?.id?:v.id
+            v.nextFocusDownId=entries.getOrNull(index+1)?.id?:v.id
+        }
+        listScroll.addView(list,FrameLayout.LayoutParams(-1,-2))
+        panel.addView(listScroll,LinearLayout.LayoutParams(-1,0,1f))
+        dialog.setContentView(panel)
+        dialog.setOnDismissListener{if(quickPanel===dialog)quickPanel=null}
+        dialog.show()
+        dialog.window?.apply{
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setLayout(minOf(dp(344),(resources.displayMetrics.widthPixels*.48f).toInt()),-1)
+            setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
+            addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(.40f)
+            decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+        entries.firstOrNull()?.requestFocus()
     }
     override fun onResume(){
         super.onResume()
