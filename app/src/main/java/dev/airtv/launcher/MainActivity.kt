@@ -30,7 +30,6 @@ class MainActivity : Activity() {
     private fun dp(n: Int) = (resources.displayMetrics.density*n).toInt()
     private lateinit var grid: LinearLayout
     private lateinit var backdrop: Ambient
-    private lateinit var tasksButton: TextView
     private lateinit var settingsButton: TextView
     private val hidden get() = prefs.getStringSet("hidden",emptySet())!!.toSet()
     private val tiles = mutableListOf<View>()
@@ -125,8 +124,6 @@ class MainActivity : Activity() {
         backdrop=Ambient();frame.addView(backdrop,FrameLayout.LayoutParams(-1,-1))
         val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(36),dp(20),dp(36),dp(36));clipChildren=false;clipToPadding=false}
         val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;clipChildren=false}
-        tasksButton=pill("▦"){taskManager()}.apply{contentDescription="Диспетчер задач"}
-        bar.addView(tasksButton,LinearLayout.LayoutParams(dp(45),dp(36)))
         bar.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
         clock=label("",28,c("#F3F7FC")).apply{typeface=Typeface.create("sans-serif-medium",0);includeFontPadding=false};bar.addView(clock)
         bar.addView(label("   |   AirTV",18,c("#EAF3FF")).apply{typeface=Typeface.create("sans-serif-medium",0)})
@@ -338,7 +335,7 @@ class MainActivity : Activity() {
     override fun onBackPressed(){
         if(moving!=null){moving=null;refreshGrid();return}
         if(isDefaultHome()){
-            (tiles.firstOrNull()?:tasksButton).requestFocus()
+            (tiles.firstOrNull()?:settingsButton).requestFocus()
             return
         }
         super.onBackPressed()
@@ -670,14 +667,12 @@ class MainActivity : Activity() {
             }
             grid.addView(row,LinearLayout.LayoutParams(-1,rowStride))
         }
-        for((i,v) in tiles.withIndex()){v.nextFocusUpId=if(i<5) (if(i<2)tasksButton.id else settingsButton.id) else tiles[i-5].id;v.nextFocusDownId=if((i/5+1)*5<tiles.size) tiles[minOf(i+5,tiles.lastIndex)].id else v.id;v.nextFocusLeftId=if(i%5>0)tiles[i-1].id else v.id;v.nextFocusRightId=if(i%5<4)tiles.getOrNull(i+1)?.id?:v.id else v.id}
-        tasksButton.nextFocusDownId=tiles.firstOrNull()?.id?:tasksButton.id
+        for((i,v) in tiles.withIndex()){v.nextFocusUpId=if(i<5) settingsButton.id else tiles[i-5].id;v.nextFocusDownId=if((i/5+1)*5<tiles.size) tiles[minOf(i+5,tiles.lastIndex)].id else v.id;v.nextFocusLeftId=if(i%5>0)tiles[i-1].id else v.id;v.nextFocusRightId=if(i%5<4)tiles.getOrNull(i+1)?.id?:v.id else v.id}
         settingsButton.nextFocusDownId=tiles.getOrNull(4)?.id?:tiles.lastOrNull()?.id?:settingsButton.id
-        tasksButton.nextFocusRightId=settingsButton.id;settingsButton.nextFocusLeftId=tasksButton.id
-        tasksButton.nextFocusLeftId=tasksButton.id;settingsButton.nextFocusRightId=settingsButton.id
-        val target=restore?:first?:tasksButton
+        settingsButton.nextFocusLeftId=settingsButton.id;settingsButton.nextFocusRightId=settingsButton.id
+        val target=restore?:first?:settingsButton
         target.requestFocus()
-        if(target!==tasksButton)scroll.post{revealTile(target)} else scroll.scrollTo(0,0)
+        if(target!==settingsButton)scroll.post{revealTile(target)} else scroll.scrollTo(0,0)
     }
     override fun onPause(){handler.removeCallbacks(tick);localHeld.clear();captureDialog?.dismiss();HomeKeyService.endCapture();super.onPause()}
 }
