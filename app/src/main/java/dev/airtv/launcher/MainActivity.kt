@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private var moving: String? = null
     private lateinit var clock: TextView
     private lateinit var scroll: ScrollView
+    private var rowGap=0
     private var selected = ""
     private val prefs by lazy { getSharedPreferences("airtv",0) }
     private var checked = false
@@ -80,7 +81,7 @@ class MainActivity : Activity() {
             if(w<=0 || h<=0)return
             diameter=w*.108f
             base.shader=LinearGradient(0f,0f,w.toFloat(),h.toFloat(),intArrayOf(c("#111A25"),c("#192735"),c("#182A3B")),null,Shader.TileMode.CLAMP)
-            circle.shader=LinearGradient(0f,0f,w.toFloat(),h*.75f,intArrayOf(c("#253442"),c("#30465B"),c("#3D5872")),null,Shader.TileMode.CLAMP)
+            circle.shader=LinearGradient(0f,0f,w.toFloat(),h*.75f,intArrayOf(c("#202A34"),c("#293847"),c("#344657")),null,Shader.TileMode.CLAMP)
         }
         override fun onDraw(canvas:Canvas){
             val w=width.toFloat();val h=height.toFloat()
@@ -114,7 +115,7 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         val frame=FrameLayout(this)
         backdrop=Ambient();frame.addView(backdrop,FrameLayout.LayoutParams(-1,-1))
-        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(36),dp(20),dp(36),dp(16));clipChildren=false;clipToPadding=false}
+        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(36),dp(20),dp(36),0);clipChildren=false;clipToPadding=false}
         val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;clipChildren=false}
         val home=label("Главная",15).apply{gravity=Gravity.CENTER;typeface=Typeface.create("sans-serif-medium",0);background=bg(c("#4C7195"),c("#37536D"),22);setPadding(dp(16),0,dp(16),0)}
         bar.addView(home,LinearLayout.LayoutParams(-2,dp(36)).apply{marginEnd=dp(8)})
@@ -126,11 +127,16 @@ class MainActivity : Activity() {
         clock=label("",28,c("#F3F7FC")).apply{typeface=Typeface.create("sans-serif-medium",0);includeFontPadding=false};bar.addView(clock)
         bar.addView(label("   |   AirTV",18,c("#EAF3FF")).apply{typeface=Typeface.create("sans-serif-medium",0)})
         root.addView(bar,LinearLayout.LayoutParams(-1,dp(48)))
-        scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;clipToPadding=false;clipChildren=false}
-        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false;setPadding(0,dp(16),0,dp(12))}
-        content.addView(label("Ваши приложения",18,c("#F2F6FF")).apply{typeface=Typeface.create("sans-serif-medium",0)},LinearLayout.LayoutParams(-1,dp(30)))
-        grid=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false}
-        content.addView(grid);scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        root.addView(label("Ваши приложения",18,c("#F2F6FF")).apply{typeface=Typeface.create("sans-serif-medium",0)},LinearLayout.LayoutParams(-1,dp(30)).apply{topMargin=dp(16)})
+        scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;clipToPadding=true;clipChildren=true;overScrollMode=View.OVER_SCROLL_NEVER;isFocusable=false}
+        grid=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;clipChildren=false;clipToPadding=false;setPadding(0,dp(12),0,dp(20))}
+        scroll.addView(grid,ScrollView.LayoutParams(-1,-2))
+        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        scroll.addOnLayoutChangeListener{_,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom->
+            if(right-left>0 && bottom-top>0 && (right-left!=oldRight-oldLeft || bottom-top!=oldBottom-oldTop)){
+                scroll.post{if(!isFinishing && !isDestroyed)refreshGrid()}
+            }
+        }
         frame.addView(root,FrameLayout.LayoutParams(-1,-1));setContentView(frame)
     }
     private fun palette(app:App):Pair<Int,Int>{
@@ -208,12 +214,48 @@ class MainActivity : Activity() {
             canvas.drawText(title,x+mark+gap,cy-(p.ascent()+p.descent())/2f,p)
         }
     }
+    // A soft halo drawn behind the focused banner, without blur filters or bitmaps.
+    private inner class FocusGlow(private val inset:Int):View(this@MainActivity){
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE}
+        private val rect=RectF()
+        override fun onDraw(canvas:Canvas){
+            rect.set(inset.toFloat(),inset.toFloat(),(width-inset).toFloat(),(height-inset).toFloat())
+            for(i in 6 downTo 1){
+                paint.strokeWidth=dp(i*3).toFloat()
+                paint.color=Color.argb(4+(6-i)*5,170,210,255)
+                canvas.drawRoundRect(rect,dp(8).toFloat(),dp(8).toFloat(),paint)
+            }
+        }
+    }
+    // Keep intermediate scroll positions aligned to whole rows; allow the final
+    // position to stop at the end so every last-row banner can be fully seen.
+    private fun revealTile(box:View){
+        if(!box.hasFocus() || !box.isAttachedToWindow)return
+        val row=box.parent as? View ?: return
+        val stride=row.height+rowGap
+        if(stride<=0 || scroll.height<=0)return
+        val edge=grid.paddingTop
+        val maximum=(grid.height-scroll.height).coerceAtLeast(0)
+        val current=scroll.scrollY
+        val start=(row.top-edge).coerceAtLeast(0)
+        val needed=(row.bottom+edge-scroll.height).coerceAtLeast(0)
+        val desired=when{
+            current>start -> start
+            needed>current -> ((needed+stride-1)/stride)*stride
+            current>0 && current<maximum && current%stride!=0 -> minOf(start,((current+stride-1)/stride)*stride)
+            else -> current
+        }.coerceIn(0,maximum)
+        if(desired!=current)scroll.scrollTo(0,desired)
+    }
     private fun focusApp(app:App){ selected=app.pkg }
     private fun tile(app:App,width:Int,h:Int):View{
         val box=FrameLayout(this).apply{
             id=View.generateViewId();isFocusable=true;isClickable=true;clipChildren=false;clipToPadding=false
         }
         val (a,b)=palette(app)
+        val inset=dp(10)
+        val glow=FocusGlow(inset).apply{alpha=0f;isFocusable=false;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+        box.addView(glow,FrameLayout.LayoutParams(width+2*inset,h+2*inset,Gravity.CENTER))
         val card=FrameLayout(this).apply{
             background=bg(a,b,8);clipToOutline=true;elevation=0f
         }
@@ -233,10 +275,12 @@ class MainActivity : Activity() {
             val scale=if(f)1.075f else 1f
             card.animate().cancel()
             card.animate().scaleX(scale).scaleY(scale).setInterpolator(android.view.animation.DecelerateInterpolator()).setDuration(190).start()
-            card.elevation=if(f)dp(6).toFloat() else 0f
+            glow.animate().cancel()
+            glow.animate().alpha(if(f)1f else 0f).scaleX(scale).scaleY(scale).setDuration(190).start()
+            card.elevation=if(f)dp(4).toFloat() else 0f
             box.translationZ=if(f)dp(18).toFloat() else 0f
             border.background=stroke(f)
-            if(f)focusApp(app)
+            if(f){focusApp(app);scroll.post{revealTile(box)}}
         }
         box.setOnClickListener{if(moving!=null){moving=null;refreshGrid()}else try{startActivity(app.intent)}catch(_:Exception){Toast.makeText(this,"Не удалось открыть приложение",Toast.LENGTH_SHORT).show()}}
         box.setOnLongClickListener{
@@ -297,25 +341,32 @@ class MainActivity : Activity() {
         handler.removeCallbacks(tick);tick.run()
     }
     private fun refreshGrid(){
+        if(scroll.width<=0 || scroll.height<=0)return
         grid.removeAllViews()
         tiles.clear()
         val available=apps().filter{it.pkg !in hidden}
-        val width=((resources.displayMetrics.widthPixels-dp(72)-dp(12)*5)/5).coerceAtLeast(dp(60))
+        val side=dp(8)
+        val width=((scroll.width-side*10)/5).coerceAtLeast(dp(60))
         val height=(width*9/16).coerceAtLeast(dp(40))
+        // N complete rows and half the next: viewport = inset + (N+0.5)*height + N*gap.
+        val room=(scroll.height-grid.paddingTop).coerceAtLeast(0)
+        val minGap=dp(18)
+        val full=(3 downTo 1).firstOrNull{room >= (it+.5f)*height+it*minGap} ?: 1
+        rowGap=((room-((full+.5f)*height).toInt())/full).coerceAtLeast(minGap)
         var first:View?=null
         var restore:View?=null
         for(start in available.indices step 5){
-            val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.START;clipChildren=false;clipToPadding=false;setPadding(0,dp(7),0,dp(7))}
+            val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.START;clipChildren=false;clipToPadding=false}
             for(app in available.subList(start,minOf(start+5,available.size))){
                 val view=tile(app,width,height)
                 tiles.add(view)
-                row.addView(view,LinearLayout.LayoutParams(width,height).apply{setMargins(dp(6),0,dp(6),0)})
+                row.addView(view,LinearLayout.LayoutParams(width,height).apply{setMargins(side,0,side,0)})
                 if(first==null)first=view
                 if(app.pkg==selected)restore=view
             }
-            grid.addView(row)
+            grid.addView(row,LinearLayout.LayoutParams(-1,height).apply{bottomMargin=if(start+5<available.size)rowGap else 0})
         }
-        for((i,v) in tiles.withIndex()){v.nextFocusUpId=if(i<5) (if(i<2)settingsButton.id else updateButton.id) else tiles[i-5].id;v.nextFocusDownId=tiles.getOrNull(i+5)?.id?:v.id;v.nextFocusLeftId=if(i%5>0)tiles[i-1].id else v.id;v.nextFocusRightId=if(i%5<4)tiles.getOrNull(i+1)?.id?:v.id else v.id}
+        for((i,v) in tiles.withIndex()){v.nextFocusUpId=if(i<5) (if(i<2)settingsButton.id else updateButton.id) else tiles[i-5].id;v.nextFocusDownId=if((i/5+1)*5<tiles.size) tiles[minOf(i+5,tiles.lastIndex)].id else v.id;v.nextFocusLeftId=if(i%5>0)tiles[i-1].id else v.id;v.nextFocusRightId=if(i%5<4)tiles.getOrNull(i+1)?.id?:v.id else v.id}
         settingsButton.nextFocusDownId=tiles.firstOrNull()?.id?:updateButton.id
         updateButton.nextFocusDownId=tiles.getOrNull(2)?.id?:settingsButton.nextFocusDownId
         settingsButton.nextFocusRightId=updateButton.id;updateButton.nextFocusLeftId=settingsButton.id
