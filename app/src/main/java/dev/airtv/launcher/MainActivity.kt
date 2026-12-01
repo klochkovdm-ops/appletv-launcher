@@ -63,6 +63,7 @@ class MainActivity : Activity() {
     private fun bg(a: Int,b: Int,r: Int=12) = GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(a,b)).apply { cornerRadius=dp(r).toFloat() }
     private fun c(s:String)=Color.parseColor(s)
     private data class App(val pkg:String,val title:String,val intent:Intent,val banner:Drawable?)
+    private val vacuumTileId="airtv.internal.vacuum"
     // System settings are already accessible in the quick settings panel.
     // Exclude their launcher tile even after restoring hidden apps.
     private val settingsTilePackages=setOf("com.android.tv.settings","com.android.settings","com.google.android.tv.settings","com.xiaomi.mitv.settings","com.xiaomi.android.tv.settings")
@@ -75,10 +76,13 @@ class MainActivity : Activity() {
                 ?.activityInfo?.packageName?.takeUnless{it=="android"}?.let{settingsPackages.add(it)}
         }catch(_:Exception){}
         val settingsLabels=setOf("настройки","настройки устройства","настройки приставки","системные настройки","settings","device settings","system settings","tv settings","android tv settings")
-        return apps().filter{app->
+        val items=apps().filter{app->
             app.pkg !in hidden && app.pkg !in settingsPackages &&
                 app.title.trim().lowercase(Locale.ROOT) !in settingsLabels
-        }
+        }.toMutableList()
+        if(vacuumTileId !in hidden)items.add(App(vacuumTileId,"Deerma X70",Intent(this,VacuumActivity::class.java),null))
+        val saved=prefs.getString("order","").orEmpty().split("|")
+        return items.sortedBy{val i=saved.indexOf(it.pkg);if(i<0)Int.MAX_VALUE else i}
     }
     private fun apps():List<App>{
         val found=linkedMapOf<String,App>()
@@ -175,6 +179,7 @@ class MainActivity : Activity() {
     private fun palette(app:App):Pair<Int,Int>{
         val s=app.title.lowercase(Locale.ROOT)
         return when {
+            app.pkg==vacuumTileId->c("#405B66") to c("#172E38")
             s.contains("youtube")->c("#161616") to c("#070707")
             s=="lampa"->c("#20262D") to c("#11151A")
             s.contains("lampan")->c("#25695F") to c("#10413C")
@@ -204,7 +209,7 @@ class MainActivity : Activity() {
     }
     private inner class CardArt(private val app:App):View(this@MainActivity){
         private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        private val icon:Drawable?=try{packageManager.getApplicationIcon(app.pkg).mutate()}catch(_:Exception){null}
+        private val icon:Drawable?=try{if(app.pkg==vacuumTileId)getDrawable(R.drawable.vacuum_icon) else packageManager.getApplicationIcon(app.pkg).mutate()}catch(_:Exception){null}
         private val title=displayTitle(app)
         override fun onDraw(canvas:Canvas){
             val w=width.toFloat();val h=height.toFloat()
@@ -312,10 +317,10 @@ class MainActivity : Activity() {
         }
         box.setOnClickListener{if(moving!=null){moving=null;refreshGrid()}else launchTaskApp(app)}
         box.setOnLongClickListener{
-            AlertDialog.Builder(this).setTitle(app.title).setItems(arrayOf("Переместить","Скрыть","Настройки приложения")){_,i->
+            AlertDialog.Builder(this).setTitle(app.title).setItems(arrayOf("Переместить","Скрыть",if(app.pkg==vacuumTileId)"Настройки пылесоса" else "Настройки приложения")){_,i->
                 when(i){0->{moving=app.pkg;focusApp(app);Toast.makeText(this,"Стрелки — переместить, OK — сохранить",Toast.LENGTH_LONG).show()}
                     1->{prefs.edit().putStringSet("hidden",hidden+app.pkg).apply();refreshGrid()}
-                    2->openSettings(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+app.pkg)))}
+                    2->if(app.pkg==vacuumTileId)startActivity(Intent(this,VacuumActivity::class.java).putExtra("configure",true)) else openSettings(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+app.pkg)))}
             }.show();true
         }
         box.setOnKeyListener{_,key,event->
@@ -556,7 +561,7 @@ class MainActivity : Activity() {
         HomeKeyService.beginCapture(true){key->captured(key)}
     }
     private fun launchTaskApp(app:App){
-        try{startActivity(app.intent);taskHistory.record(app.pkg)}
+        try{startActivity(app.intent);if(app.pkg!=vacuumTileId)taskHistory.record(app.pkg)}
         catch(_:Exception){Toast.makeText(this,"Не удалось открыть приложение",Toast.LENGTH_SHORT).show()}
     }
     private fun taskManager(all:Boolean=false){
