@@ -89,7 +89,7 @@ class SmartHomeActivity:Activity(){
             caption("Устройства Xiaomi Home")
             rows(list.sortedWith(compareBy<XiaomiQrLogin.Device>{if(it.region=="ru")0 else if(it.region=="cn")1 else 2}.thenBy{it.name.lowercase()}).map{d->
                 val kind=when{d.model.contains(".vacuum.")->"Робот-пылесос";d.model.contains(".airpurifier.")->"Воздухоочиститель";else->d.model.ifBlank{"Устройство"}}
-                card(d.name,kind+" · "+(regions[d.region]?:d.region)){open(d)}
+                card(d.name,kind+" · "+(regions[d.region]?:d.region)+" · "+(if(d.region=="ru")"Wi-Fi / облако" else "Облако")){open(d)}
             })
         }
         caption("Ранее подключенный пылесос")
@@ -143,7 +143,7 @@ class SmartHomeActivity:Activity(){
     }
     private fun open(d:XiaomiQrLogin.Device){
         generation++;current=d;definition=null;values=emptyMap();transport=""
-        load(d,true)
+        load(d,d.region=="ru")
     }
     private fun alive(id:Int,d:XiaomiQrLogin.Device)=id==generation&&current===d&&!isFinishing&&!isDestroyed
     private fun local(d:XiaomiQrLogin.Device):VacuumClient?{
@@ -182,7 +182,7 @@ class SmartHomeActivity:Activity(){
                 val result:Map<Pair<Int,Int>,Any>
                 var mode="Cloud"
                 var localResult:Map<Pair<Int,Int>,Any>?=null
-                if(preferLocal&&local(d)!=null){
+                if(preferLocal&&d.region=="ru"&&local(d)!=null){
                     try{localResult=readValues(d,spec,"LAN");mode="LAN"}catch(_:Exception){}
                 }
                 result=localResult?:readValues(d,spec,"Cloud")
@@ -203,8 +203,8 @@ class SmartHomeActivity:Activity(){
     private fun render(d:XiaomiQrLogin.Device,message:String){
         frame(d.name,(regions[d.region]?:d.region)+" · "+d.model+"\n"+message)
         row(card("← Устройства","К списку"){showHome()},
-            card("↻ Обновить","Автоматический выбор связи",!busy){load(d,true)},
-            card("Облако Xiaomi","Проверить облачное управление",!busy){load(d,false)})
+            card("↻ Обновить",if(d.region=="ru")"Wi-Fi, затем облако" else "Через облако Xiaomi",!busy){load(d,d.region=="ru")},
+            if(d.region=="ru")card("Облако Xiaomi","Проверить облачное управление",!busy){load(d,false)} else card("Удаленное устройство","Только облако Xiaomi",false){})
         val spec=definition?:return
         if(spec.properties.isEmpty()&&spec.actions.isEmpty()){caption("Нет доступных стандартных функций для этой модели");return}
         if(spec.actions.isNotEmpty()){
