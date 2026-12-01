@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 internal class XiaomiQrLogin{
     class LoginError(message:String):Exception(message)
     class Session(val uid:String,val security:String,val serviceToken:String,val region:String,val did:String)
-    class Device(val name:String,val ip:String,val token:String,val region:String,val session:Session)
+    class Device(val name:String,val ip:String,val token:String,val region:String,val session:Session,val model:String="deerma.vacuum.a2404",val type:String="")
     var diagnostics=""
         private set
     private class Response(val code:Int,val bytes:ByteArray){
@@ -142,6 +142,18 @@ internal class XiaomiQrLogin{
     private fun useSession(s:Session){
         uid=s.uid;security=s.security;serviceToken=s.serviceToken
     }
+    fun genericGet(s:Session,props:org.json.JSONArray):org.json.JSONArray{
+        useSession(s)
+        return apiResult(s.region,"/miotspec/prop/get",JSONObject().put("params",props)) as? org.json.JSONArray
+            ?:throw LoginError("Облако не вернуло свойства")
+    }
+    fun genericSet(s:Session,siid:Int,piid:Int,value:Any){
+        useSession(s)
+        val params=org.json.JSONArray().put(JSONObject().put("did",s.did).put("siid",siid).put("piid",piid).put("value",value))
+        val rows=apiResult(s.region,"/miotspec/prop/set",JSONObject().put("params",params)) as? org.json.JSONArray
+        val code=rows?.optJSONObject(0)?.optInt("code",-1)?:-1
+        if(code!=0)throw LoginError("Облако: код "+code)
+    }
     fun cloudStatus(s:Session):Pair<Int?,Int?>{
         useSession(s)
         val props=org.json.JSONArray().put(JSONObject().put("did",s.did).put("siid",2).put("piid",1))
@@ -169,7 +181,7 @@ internal class XiaomiQrLogin{
         val row=result as? JSONObject ?: (result as? org.json.JSONArray)?.optJSONObject(0)
         if(row?.optInt("code",-1)!=0)throw LoginError("Облако: команда не подтверждена, код "+(row?.optInt("code",-1)?:-1))
     }
-    fun fetch(showQr:(Bitmap)->Unit,progress:(String)->Unit):List<Device>{
+    fun fetch(showQr:(Bitmap)->Unit,progress:(String)->Unit,allDevices:Boolean=false):List<Device>{
         try{
             val params=linkedMapOf("_qrsize" to "480","qs" to "%3Fsid%3Dxiaomiio%26_json%3Dtrue",
                 "callback" to "https://sts.api.io.mi.com/sts","_hasLogo" to "false","sid" to "xiaomiio","serviceParam" to "",
@@ -204,7 +216,7 @@ internal class XiaomiQrLogin{
                 ?:throw LoginError("Xiaomi не выдал разрешение на просмотр устройств")
             val found=linkedMapOf<String,Device>()
             val reports=mutableListOf<String>()
-            val regions=listOf("ru","de","sg","cn","us","tw","in","i2")
+            val regions=if(allDevices)listOf("ru","cn","de","sg","us","tw","in","i2") else listOf("ru","de","sg","cn","us","tw","in","i2")
             for(region in regions){
                 checkActive()
                 progress("Вход подтвержден. Поиск устройств: "+region.uppercase(java.util.Locale.ROOT))
@@ -241,21 +253,21 @@ internal class XiaomiQrLogin{
                     if(owner.toLongOrNull()==null)continue
                     collect(query("/v2/home/home_device_list",JSONObject().put("home_id",id.toLong()).put("home_owner",owner.toLong()).put("limit",200).put("get_split_device",true).put("support_smart_home",true))?.optJSONArray("device_info"))
                 }
-                if(seen.values.none{it.optString("model")=="deerma.vacuum.a2404"&&it.optString("token").matches(Regex("[0-9a-fA-F]{32}"))}){
+                if(allDevices||seen.values.none{it.optString("model")=="deerma.vacuum.a2404"&&it.optString("token").matches(Regex("[0-9a-fA-F]{32}"))}){
                     collect(query("/home/device_list",JSONObject().put("getVirtualModel",false).put("getHuamiDevices",0))?.optJSONArray("list"))
                 }
-                val matching=seen.values.filter{it.optString("model")=="deerma.vacuum.a2404"}
+                val matching=seen.values.filter{allDevices||it.optString("model")=="deerma.vacuum.a2404"}
                 for(item in matching){
                     val token=item.optString("token")
                     val validToken=token.takeIf{it.matches(Regex("[0-9a-fA-F]{32}"))&&!it.all{ch->ch=='0'}&&!it.all{ch->ch=='f'||ch=='F'}}.orEmpty()
                     val did=item.optString("did")
                     if(did.isBlank())continue
-                    found[did]=Device(item.optString("name","Deerma X70"),item.optString("localip").takeUnless{it=="null"}.orEmpty(),validToken,region,Session(uid,security,serviceToken,region,did))
+                    found[region+":"+did]=Device(item.optString("name",item.optString("model","Устройство")),item.optString("localip").takeUnless{it=="null"}.orEmpty(),validToken,region,Session(uid,security,serviceToken,region,did),item.optString("model"),item.optString("type"))
                 }
                 val models=seen.values.map{it.optString("model")}.filter{it.startsWith("deerma.vacuum.")}.distinct().take(6)
                 reports.add(region+": "+(if(successful==0)"ошибка API" else "домов "+homes.size+", устройств "+seen.size+", X70 "+matching.size+(if(matching.isNotEmpty()&&found.isEmpty())" (без токена)" else ""))+(if(failures>0&&successful>0)", ошибок "+failures else "")+(if(models.isNotEmpty())" ["+models.joinToString()+"]" else ""))
                 diagnostics="ID аккаунта: ••••"+uid.takeLast(4)+"\n"+reports.joinToString("\n")
-                if(found.isNotEmpty())break
+                if(!allDevices&&found.isNotEmpty())break
             }
             return found.values.toList()
         }finally{

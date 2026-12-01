@@ -89,6 +89,13 @@ internal class VacuumClient(private val host:String, hex:String){
             throw ExchangeError(report)
         }
     }
+    fun genericGet(props:JSONArray):JSONArray=rpc("get_properties",props) as? JSONArray ?: error("MIoT: нет списка свойств")
+    fun genericSet(siid:Int,piid:Int,value:Any){
+        val params=JSONArray().put(JSONObject().put("did","$siid-$piid").put("siid",siid).put("piid",piid).put("value",value))
+        val rows=rpc("set_properties",params) as? JSONArray
+        val code=rows?.optJSONObject(0)?.optInt("code",-1)?:-1
+        check(code==0){"MiIO: код "+code}
+    }
     fun status():Pair<Int?,Int?>{
         val props=JSONArray().put(JSONObject().put("did","status").put("siid",2).put("piid",1))
             .put(JSONObject().put("did","battery").put("siid",3).put("piid",1))

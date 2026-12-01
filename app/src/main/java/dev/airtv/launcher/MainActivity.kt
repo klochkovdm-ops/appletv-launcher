@@ -80,7 +80,7 @@ class MainActivity : Activity() {
             app.pkg !in hidden && app.pkg !in settingsPackages &&
                 app.title.trim().lowercase(Locale.ROOT) !in settingsLabels
         }.toMutableList()
-        if(vacuumTileId !in hidden)items.add(App(vacuumTileId,"Deerma X70",Intent(this,VacuumActivity::class.java),null))
+        if(vacuumTileId !in hidden)items.add(App(vacuumTileId,"Умный дом",Intent(this,SmartHomeActivity::class.java),null))
         val saved=prefs.getString("order","").orEmpty().split("|")
         return items.sortedBy{val i=saved.indexOf(it.pkg);if(i<0)Int.MAX_VALUE else i}
     }
@@ -209,7 +209,7 @@ class MainActivity : Activity() {
     }
     private inner class CardArt(private val app:App):View(this@MainActivity){
         private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        private val icon:Drawable?=try{if(app.pkg==vacuumTileId)getDrawable(R.drawable.vacuum_icon) else packageManager.getApplicationIcon(app.pkg).mutate()}catch(_:Exception){null}
+        private val icon:Drawable?=try{if(app.pkg==vacuumTileId)getDrawable(R.drawable.smart_home_icon) else packageManager.getApplicationIcon(app.pkg).mutate()}catch(_:Exception){null}
         private val title=displayTitle(app)
         override fun onDraw(canvas:Canvas){
             val w=width.toFloat();val h=height.toFloat()
@@ -317,10 +317,10 @@ class MainActivity : Activity() {
         }
         box.setOnClickListener{if(moving!=null){moving=null;refreshGrid()}else launchTaskApp(app)}
         box.setOnLongClickListener{
-            AlertDialog.Builder(this).setTitle(app.title).setItems(arrayOf("Переместить","Скрыть",if(app.pkg==vacuumTileId)"Настройки пылесоса" else "Настройки приложения")){_,i->
+            AlertDialog.Builder(this).setTitle(app.title).setItems(arrayOf("Переместить","Скрыть",if(app.pkg==vacuumTileId)"Настройки умного дома" else "Настройки приложения")){_,i->
                 when(i){0->{moving=app.pkg;focusApp(app);Toast.makeText(this,"Стрелки — переместить, OK — сохранить",Toast.LENGTH_LONG).show()}
                     1->{prefs.edit().putStringSet("hidden",hidden+app.pkg).apply();refreshGrid()}
-                    2->if(app.pkg==vacuumTileId)startActivity(Intent(this,VacuumActivity::class.java).putExtra("configure",true)) else openSettings(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+app.pkg)))}
+                    2->if(app.pkg==vacuumTileId)startActivity(Intent(this,SmartHomeActivity::class.java).putExtra("configure",true)) else openSettings(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+app.pkg)))}
             }.show();true
         }
         box.setOnKeyListener{_,key,event->
