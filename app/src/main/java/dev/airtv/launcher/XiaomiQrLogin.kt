@@ -130,8 +130,12 @@ internal class XiaomiQrLogin{
             "Cookie" to "userId=$uid; serviceToken=$serviceToken; yetAnotherServiceToken=$serviceToken; locale=ru_RU; timezone=GMT+03:00; channel=MI_APP_STORE"
         ))
         if(response.code!=200)throw LoginError("Облако Xiaomi недоступно (HTTP "+response.code+")")
-        val parsed=json(String(rc4(key,decode(response.text())),Charsets.UTF_8))
-        if(parsed.optInt("code",-1)!=0)throw LoginError("Xiaomi отклонил запрос (код "+parsed.optInt("code",-1)+")")
+        val raw=response.text().trim()
+        val parsed=try{if(raw.startsWith("{")||raw.startsWith("&&&START&&&"))json(raw) else json(String(rc4(key,decode(raw)),Charsets.UTF_8))}catch(_:Exception){throw LoginError("Облако Xiaomi: не удалось разобрать ответ") }
+        if(parsed.optInt("code",-1)!=0){
+            val code=parsed.optInt("code",-1)
+            throw LoginError(if(code==2||code==3)"Сессия Xiaomi истекла (код "+code+"). Войдите по QR повторно." else "Xiaomi отклонил запрос (код "+code+")")
+        }
         return parsed.opt("result")?:JSONObject()
     }
     private fun api(region:String,path:String,data:JSONObject):JSONObject=apiResult(region,path,data) as? JSONObject ?: JSONObject()
@@ -142,7 +146,7 @@ internal class XiaomiQrLogin{
         useSession(s)
         val props=org.json.JSONArray().put(JSONObject().put("did",s.did).put("siid",2).put("piid",1))
             .put(JSONObject().put("did",s.did).put("siid",3).put("piid",1))
-        val result=apiResult(s.region,"/miotspec/prop/get",JSONObject().put("params",props).put("datasource",1)) as? org.json.JSONArray
+        val result=apiResult(s.region,"/miotspec/prop/get",JSONObject().put("params",props)) as? org.json.JSONArray
             ?:throw LoginError("Облако не вернуло свойства")
         var mode:Int?=null
         var battery:Int?=null

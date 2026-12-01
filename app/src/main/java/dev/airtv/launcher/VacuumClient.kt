@@ -22,22 +22,33 @@ internal class VacuumClient(private val host:String, hex:String){
         Cipher.getInstance("AES/CBC/PKCS5Padding").apply{
             init(mode,SecretKeySpec(key,"AES"),IvParameterSpec(iv))
         }.doFinal(bytes)
+    class ExchangeError(message:String):Exception(message)
     private fun rpc(method:String,params:Any):Any{
+        var stage="создание UDP-сокета"
+        try{
         val address=InetAddress.getByName(host)
         DatagramSocket().use{sock->
-            sock.connect(address,54321)
             sock.soTimeout=3500
             fun send(bytes:ByteArray){sock.send(DatagramPacket(bytes,bytes.size,address,54321))}
             fun receive():ByteArray{
-                val packet=DatagramPacket(ByteArray(8192),8192)
-                sock.receive(packet)
-                return packet.data.copyOf(packet.length)
+                val deadline=android.os.SystemClock.elapsedRealtime()+3500
+                while(true){
+                    val left=deadline-android.os.SystemClock.elapsedRealtime()
+                    if(left<=0)throw java.net.SocketTimeoutException()
+                    sock.soTimeout=left.toInt()
+                    val buffer=ByteArray(8192)
+                    val packet=DatagramPacket(buffer,buffer.size)
+                    sock.receive(packet)
+                    if(packet.address==address&&packet.port==54321)return buffer.copyOf(packet.length)
+                }
             }
+            stage="обнаружение устройства"
             val hello=ByteArray(32){0xff.toByte()}
             ByteBuffer.wrap(hello).putShort(0x2131.toShort()).putShort(32.toShort())
             send(hello)
             val h=try{receive()}catch(_:java.net.SocketTimeoutException){error("MiIO: нет ответа на обнаружение (UDP 54321)")}
             require(h.size>=32 && ByteBuffer.wrap(h).getShort().toInt()==0x2131){"Некорректный ответ устройства"}
+            stage="подготовка зашифрованного запроса"
             val did=ByteBuffer.wrap(h).getInt(8)
             val stamp=ByteBuffer.wrap(h).getInt(12)
             val id=Random.nextInt(1,10000)
@@ -46,19 +57,33 @@ internal class VacuumClient(private val host:String, hex:String){
             val msg=ByteBuffer.allocate(32+payload.size).putShort(0x2131.toShort()).putShort((32+payload.size).toShort())
                 .putInt(0).putInt(did).putInt(stamp).put(token).put(payload).array()
             md5(msg).copyInto(msg,16)
+            stage="отправка MIoT-запроса"
             send(msg)
+            stage="ожидание ответа"
             val reply=try{receive()}catch(_:java.net.SocketTimeoutException){error("MiIO: обнаружен, но нет ответа на зашифрованный запрос")}
             require(reply.size>32 && ByteBuffer.wrap(reply).getShort().toInt()==0x2131 &&
                 (ByteBuffer.wrap(reply).getShort(2).toInt() and 0xffff)==reply.size &&
                 ByteBuffer.wrap(reply).getInt(8)==did){"Некорректный ответ устройства"}
+            stage="проверка токена и контрольной суммы"
             val expected=reply.copyOfRange(16,32)
             val check=reply.copyOf()
             token.copyInto(check,16)
             require(MessageDigest.isEqual(expected,md5(check))){"Токен не подходит"}
+            stage="расшифровка ответа"
             val response=JSONObject(String(crypt(Cipher.DECRYPT_MODE,reply.copyOfRange(32,reply.size)),Charsets.UTF_8).trimEnd('\u0000'))
             require(response.optInt("id",-1)==id){"Ответ не соответствует запросу"}
             if(response.has("error"))error("MiIO: код ошибки "+(response.optJSONObject("error")?.optInt("code",-1)?:-1))
-            return response.get("result")
+            stage="разбор результата"
+            return response.opt("result")?.takeUnless{it==JSONObject.NULL}?:error("MiIO: ответ не содержит result")
+        }
+        }catch(e:Exception){
+            val frame=e.stackTrace.firstOrNull{it.className.startsWith("dev.airtv.launcher.")}
+            val location=frame?.let{it.methodName+":"+it.lineNumber}.orEmpty()
+            val safe=e.message?.takeIf{it.startsWith("MiIO:")||it in listOf("Токен не подходит","Некорректный ответ устройства","Ответ не соответствует запросу")}
+            val detail=safe?:e.javaClass.simpleName
+            val report="MiIO: "+stage+" · "+detail+" · "+location
+            android.util.Log.w("AirTVVacuum",report)
+            throw ExchangeError(report)
         }
     }
     fun status():Pair<Int?,Int?>{

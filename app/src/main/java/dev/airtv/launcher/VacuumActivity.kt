@@ -197,6 +197,7 @@ class VacuumActivity:Activity(){
             var acknowledged=false
             try{
                 val (mode,charge)=if(cloud!=null){
+                    android.util.Log.i("AirTVVacuum","Cloud status/action, region "+cloud.region)
                     val client=XiaomiQrLogin()
                     if(action!=null){client.cloudAction(cloud,action.first,action.second);acknowledged=true}
                     client.cloudStatus(cloud)
@@ -219,11 +220,15 @@ class VacuumActivity:Activity(){
                     if(isDestroyed||isFinishing)return@runOnUiThread
                     busy=false;verified=false;state();battery.text="— %"
                     status.text=if(acknowledged)"Команда принята, статус не получен" else if(action!=null)"Команда не подтверждена" else "Нет подключения"
+                    val frame=e.stackTrace.firstOrNull{it.className.startsWith("dev.airtv.launcher.")}
+                    val where=frame?.let{it.className.substringAfterLast('.')+":"+it.lineNumber}.orEmpty()
+                    android.util.Log.w("AirTVVacuum",(if(cloud!=null)"Cloud" else "LAN")+" "+e.javaClass.simpleName+" "+where)
                     info.text=when(e){
+                        is VacuumClient.ExchangeError->e.message.orEmpty()
                         is java.net.SocketTimeoutException->"Нет ответа: проверьте IP, токен и поддержку MiIO"
                         is XiaomiQrLogin.LoginError->e.message.orEmpty()
                         is IllegalStateException,is IllegalArgumentException->if(cloud==null)e.message?.takeIf{it.startsWith("MiIO:")||it in listOf("Токен не подходит","Некорректный ответ устройства","Ответ не соответствует запросу","MIoT недоступен")} ?: "Локальный обмен: "+e.javaClass.simpleName else "Ошибка облачного обмена"
-                        else->(if(cloud!=null)"Облако: " else "MiIO: ")+e.javaClass.simpleName
+                        else->(if(cloud!=null)"Облако: " else "MiIO: ")+e.javaClass.simpleName+" · "+where
                     }
                 }
             }
