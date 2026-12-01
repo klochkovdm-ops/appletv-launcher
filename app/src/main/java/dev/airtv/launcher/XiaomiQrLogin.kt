@@ -1,0 +1,198 @@
+package dev.airtv.launcher
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import org.json.JSONObject
+import java.net.URL
+import java.net.CookieManager
+import java.net.CookiePolicy
+import java.net.URLEncoder
+import java.net.SocketTimeoutException
+import javax.net.ssl.HttpsURLConnection
+import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.nio.ByteBuffer
+
+/** One-time user-authorized sign-in. Protocol reference:
+ * https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor (MIT).
+ * Only Xiaomi HTTPS endpoints; no persisted cloud credentials.
+ */
+internal class XiaomiQrLogin{
+    class LoginError(message:String):Exception(message)
+    class Device(val name:String,val ip:String,val token:String)
+    private class Response(val code:Int,val bytes:ByteArray){
+        fun text()=String(bytes,Charsets.UTF_8)
+    }
+    private val cookies=CookieManager(null,CookiePolicy.ACCEPT_ORIGINAL_SERVER)
+    private val random=SecureRandom()
+    @Volatile private var canceled=false
+    @Volatile private var connection:HttpsURLConnection?=null
+    private var uid=""
+    private var security=""
+    private var serviceToken=""
+    private val agent="AirTV-"+java.util.UUID.randomUUID().toString().take(12)+" APP/com.xiaomi.mihome APPV/10.5.201"
+    fun cancel(){canceled=true;connection?.disconnect()}
+    private fun checkActive(){if(canceled||Thread.currentThread().isInterrupted)throw LoginError("Вход отменен")}
+    private fun trusted(u:URL):Boolean{
+        val host=u.host.lowercase(java.util.Locale.ROOT)
+        return u.protocol=="https" && u.userInfo==null && (u.port==-1||u.port==443) &&
+            (host=="xiaomi.com"||host.endsWith(".xiaomi.com")||host=="mi.com"||host.endsWith(".mi.com")||
+            host=="mi-img.com"||host.endsWith(".mi-img.com"))
+    }
+    private fun request(url:String,method:String="GET",headers:Map<String,String> = emptyMap(),timeout:Int=15000):Response{
+        var next=URL(url)
+        repeat(5){
+            checkActive()
+            if(!trusted(next))throw LoginError("Xiaomi вернул неподдерживаемый адрес")
+            val conn=next.openConnection() as HttpsURLConnection
+            connection=conn
+            try{
+                conn.instanceFollowRedirects=false
+                conn.connectTimeout=10000;conn.readTimeout=timeout;conn.requestMethod=method
+                conn.setRequestProperty("Accept-Encoding","identity")
+                conn.setRequestProperty("User-Agent",agent)
+                for((k,v) in cookies.get(next.toURI(),emptyMap()))if(v.isNotEmpty())conn.setRequestProperty(k,v.joinToString("; "))
+                for((k,v) in headers)conn.setRequestProperty(k,v)
+                if(method=="POST"){
+                    conn.doOutput=true;conn.setFixedLengthStreamingMode(0);conn.outputStream.close()
+                }
+                val code=conn.responseCode
+                cookies.put(next.toURI(),conn.headerFields.filterKeys{it!=null})
+                if(code in listOf(301,302,303,307,308)){
+                    val loc=conn.getHeaderField("Location")?:throw LoginError("Ошибка перенаправления Xiaomi")
+                    if(method=="POST")throw LoginError("Неожиданное перенаправление API Xiaomi")
+                    next=URL(next,loc)
+                }else{
+                    val stream=if(code>=400)conn.errorStream else conn.inputStream
+                    val out=ByteArrayOutputStream()
+                    stream?.use{
+                        val buf=ByteArray(8192)
+                        while(true){
+                            checkActive()
+                            val n=it.read(buf);if(n<0)break
+                            if(out.size()+n>4*1024*1024)throw LoginError("Ответ Xiaomi слишком большой")
+                            out.write(buf,0,n)
+                        }
+                    }
+                    return Response(code,out.toByteArray())
+                }
+            }finally{connection=null;conn.disconnect()}
+        }
+        throw LoginError("Слишком много перенаправлений Xiaomi")
+    }
+    private fun encode(s:String)=URLEncoder.encode(s,"UTF-8")
+    private fun form(m:Map<String,String>)=m.entries.joinToString("&"){encode(it.key)+"="+encode(it.value)}
+    private fun json(s:String)=JSONObject(s.trim().removePrefix("&&&START&&&").trim())
+    private fun b64(b:ByteArray)=Base64.encodeToString(b,Base64.NO_WRAP)
+    private fun decode(s:String)=Base64.decode(s,Base64.DEFAULT)
+    private fun hash(algorithm:String,data:ByteArray)=MessageDigest.getInstance(algorithm).digest(data)
+    private fun rc4(key:ByteArray,input:ByteArray):ByteArray{
+        val s=IntArray(256){it}
+        var j=0
+        for(i in 0..255){
+            j=(j+s[i]+(key[i%key.size].toInt() and 255)) and 255
+            val v=s[i];s[i]=s[j];s[j]=v
+        }
+        var i=0;j=0
+        val out=ByteArray(input.size)
+        for(n in 0 until 1024+input.size){
+            i=(i+1) and 255;j=(j+s[i]) and 255
+            val v=s[i];s[i]=s[j];s[j]=v
+            if(n>=1024)out[n-1024]=(input[n-1024].toInt() xor s[(s[i]+s[j]) and 255]).toByte()
+        }
+        return out
+    }
+    private fun sign(path:String,fields:Map<String,String>,nonce:String):String{
+        val parts=mutableListOf("POST",path)
+        for((k,v) in fields)parts.add("$k=$v")
+        parts.add(nonce)
+        return b64(hash("SHA-1",parts.joinToString("&").toByteArray(Charsets.UTF_8)))
+    }
+    private fun api(path:String,data:JSONObject):JSONObject{
+        checkActive()
+        val nonceBytes=ByteBuffer.allocate(12).put(ByteArray(8).also{random.nextBytes(it)}).putInt((System.currentTimeMillis()/60000).toInt()).array()
+        val key=hash("SHA-256",decode(security)+nonceBytes)
+        val signed=b64(key)
+        val fields=linkedMapOf("data" to data.toString())
+        fields["rc4_hash__"]=sign(path,fields,signed)
+        for(k in fields.keys.toList())fields[k]=b64(rc4(key,fields.getValue(k).toByteArray(Charsets.UTF_8)))
+        fields["signature"]=sign(path,fields,signed)
+        fields["ssecurity"]=security;fields["_nonce"]=b64(nonceBytes)
+        val response=request("https://ru.api.io.mi.com/app"+path+"?"+form(fields),"POST",mapOf(
+            "Content-Type" to "application/x-www-form-urlencoded",
+            "x-xiaomi-protocal-flag-cli" to "PROTOCAL-HTTP2",
+            "MIOT-ENCRYPT-ALGORITHM" to "ENCRYPT-RC4",
+            "Cookie" to "userId=$uid; serviceToken=$serviceToken; yetAnotherServiceToken=$serviceToken; locale=ru_RU; timezone=GMT+03:00; channel=MI_APP_STORE"
+        ))
+        if(response.code!=200)throw LoginError("Облако Xiaomi недоступно (HTTP "+response.code+")")
+        val parsed=json(String(rc4(key,decode(response.text())),Charsets.UTF_8))
+        if(parsed.optInt("code",-1)!=0)throw LoginError("Xiaomi не разрешил получение списка устройств")
+        return parsed.optJSONObject("result")?:JSONObject()
+    }
+    fun fetch(showQr:(Bitmap)->Unit):List<Device>{
+        try{
+            val params=linkedMapOf("_qrsize" to "480","qs" to "%3Fsid%3Dxiaomiio%26_json%3Dtrue",
+                "callback" to "https://sts.api.io.mi.com/sts","_hasLogo" to "false","sid" to "xiaomiio","serviceParam" to "",
+                "_locale" to "ru_RU","_dc" to System.currentTimeMillis().toString())
+            val start=request("https://account.xiaomi.com/longPolling/loginUrl?"+form(params))
+            if(start.code!=200)throw LoginError("Не удалось получить QR-код Xiaomi")
+            val login=json(start.text())
+            val imageUrl=login.optString("qr")
+            val pollUrl=login.optString("lp")
+            if(imageUrl.isBlank()||pollUrl.isBlank())throw LoginError("Xiaomi не предоставил QR-вход")
+            val image=request(imageUrl)
+            val bitmap=if(image.code==200)BitmapFactory.decodeByteArray(image.bytes,0,image.bytes.size) else null
+            showQr(bitmap?:throw LoginError("Не удалось загрузить QR-код"))
+            val deadline=android.os.SystemClock.elapsedRealtime()+login.optLong("timeout",180).coerceIn(30,300)*1000
+            var authorized:JSONObject?=null
+            while(android.os.SystemClock.elapsedRealtime()<deadline){
+                checkActive()
+                try{
+                    val poll=request(pollUrl,timeout=10000)
+                    if(poll.code==200){
+                        val payload=json(poll.text())
+                        if(payload.has("ssecurity")&&payload.has("location")&&payload.has("userId")){authorized=payload;break}
+                    }
+                }catch(_:SocketTimeoutException){}
+                Thread.sleep(800)
+            }
+            val auth=authorized?:throw LoginError("Время действия QR-кода истекло")
+            uid=auth.getString("userId");security=auth.getString("ssecurity")
+            val sts=request(auth.getString("location"),headers=mapOf("Content-Type" to "application/x-www-form-urlencoded"))
+            if(sts.code!=200)throw LoginError("Xiaomi не завершил авторизацию")
+            serviceToken=cookies.cookieStore.cookies.firstOrNull{it.name=="serviceToken"&&it.value.isNotBlank()}?.value
+                ?:throw LoginError("Xiaomi не выдал разрешение на просмотр устройств")
+            val homes=linkedSetOf<Pair<String,String>>()
+            val own=api("/v2/homeroom/gethome",JSONObject().put("fg",true).put("fetch_share",true).put("fetch_share_dev",true).put("limit",300).put("app_ver",7)).optJSONArray("homelist")
+            for(n in 0 until (own?.length()?:0)){
+                val home=own?.optJSONObject(n)?:continue
+                val id=home.optString("id")
+                if(id.toLongOrNull()!=null)homes.add(id to uid)
+            }
+            try{
+                val shared=api("/v2/user/get_device_cnt",JSONObject().put("fetch_own",true).put("fetch_share",true)).optJSONObject("share")?.optJSONArray("share_family")
+                for(n in 0 until (shared?.length()?:0)){
+                    val home=shared?.optJSONObject(n)?:continue
+                    val id=home.optString("home_id");val owner=home.optString("home_owner")
+                    if(id.toLongOrNull()!=null&&owner.toLongOrNull()!=null)homes.add(id to owner)
+                }
+            }catch(_:Exception){checkActive()}
+            val found=linkedMapOf<String,Device>()
+            for((id,owner) in homes){
+                val devices=api("/v2/home/home_device_list",JSONObject().put("home_id",id.toLong()).put("home_owner",owner.toLong()).put("limit",200).put("get_split_device",true).put("support_smart_home",true)).optJSONArray("device_info")
+                for(n in 0 until (devices?.length()?:0)){
+                    val item=devices?.optJSONObject(n)?:continue
+                    if(item.optString("model")!="deerma.vacuum.a2404")continue
+                    val token=item.optString("token")
+                    if(!token.matches(Regex("[0-9a-fA-F]{32}")))continue
+                    found[item.optString("did",item.optString("localip"))]=Device(item.optString("name","Deerma X70"),item.optString("localip"),token)
+                }
+            }
+            return found.values.toList()
+        }finally{
+            uid="";security="";serviceToken="";cookies.cookieStore.removeAll()
+        }
+    }
+}

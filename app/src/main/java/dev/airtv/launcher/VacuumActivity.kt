@@ -23,6 +23,7 @@ class VacuumActivity:Activity(){
     private lateinit var setup:View
     private var busy=false
     private var verified=false
+    private var qrSession:XiaomiQrLogin?=null
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun c(s:String)=Color.parseColor(s)
     private fun text(s:String,size:Int,color:Int=Color.WHITE)=TextView(this).apply{
@@ -79,6 +80,12 @@ class VacuumActivity:Activity(){
     }
     private fun configure(){
         if(busy)return
+        AlertDialog.Builder(this).setTitle("Подключение Deerma X70")
+            .setItems(arrayOf("Войти в Xiaomi Home по QR-коду","Ввести IP и токен вручную")){_,i->if(i==0)cloudLogin() else manualConfig()}
+            .setNegativeButton("Отмена",null).show()
+    }
+    private fun manualConfig(){
+        if(busy)return
         val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
         val ip=EditText(this).apply{hint="IP-адрес пылесоса";setText(config.host);isSingleLine=true;inputType=InputType.TYPE_CLASS_TEXT}
         val token=EditText(this).apply{hint=if(config.token()!=null)"Токен сохранен — оставьте пустым" else "Токен (32 символа)";isSingleLine=true;inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD}
@@ -94,6 +101,66 @@ class VacuumActivity:Activity(){
                 if(parts.size!=4||parts.any{it.toIntOrNull()?.let{n->n in 0..255}!=true}){ip.error="Введите IPv4";return@setOnClickListener}
                 if(!secret.matches(Regex("[0-9a-fA-F]{32}"))){token.error="Нужно 32 hex-символа";return@setOnClickListener}
                 try{config.save(host,secret);dialog.dismiss();verified=false;read()}
+                catch(_:Exception){Toast.makeText(this,"Не удалось безопасно сохранить токен",Toast.LENGTH_LONG).show()}
+            }
+        }
+        dialog.show()
+    }
+    private fun cloudLogin(){
+        if(busy)return
+        val session=XiaomiQrLogin()
+        qrSession=session
+        busy=true;state()
+        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(18),dp(8),dp(18),dp(8))}
+        val message=text("Получаем QR-код Xiaomi…",16).apply{gravity=Gravity.CENTER}
+        val qr=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="QR-код Xiaomi Home"}
+        box.addView(message,LinearLayout.LayoutParams(-1,-2))
+        box.addView(qr,LinearLayout.LayoutParams(dp(220),dp(220)))
+        val dialog=AlertDialog.Builder(this).setTitle("Xiaomi Home · Россия").setView(box).setNegativeButton("Отмена",null).create()
+        dialog.setOnDismissListener{session.cancel();if(qrSession===session){qrSession=null;busy=false;state()}}
+        dialog.show()
+        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        worker.execute{
+            try{
+                val devices=session.fetch{bitmap->runOnUiThread{
+                    if(qrSession===session&&dialog.isShowing){
+                        qr.setImageBitmap(bitmap)
+                        message.text="Отсканируйте камерой iPhone и подтвердите вход на сайте Xiaomi."
+                    }
+                }}
+                runOnUiThread{
+                    if(qrSession!==session||!dialog.isShowing||isFinishing||isDestroyed)return@runOnUiThread
+                    dialog.dismiss()
+                    if(devices.isEmpty())AlertDialog.Builder(this).setTitle("X70 не найден")
+                        .setMessage("В аккаунте региона Россия не найден Deerma X70 с доступным токеном.")
+                        .setPositiveButton("Вручную"){_,_->manualConfig()}.setNegativeButton("Закрыть",null).show()
+                    else if(devices.size==1)confirmDevice(devices[0])
+                    else AlertDialog.Builder(this).setTitle("Выберите пылесос")
+                        .setItems(devices.map{it.name+" · "+it.ip}.toTypedArray()){_,n->confirmDevice(devices[n])}.setNegativeButton("Отмена",null).show()
+                }
+            }catch(e:Exception){
+                runOnUiThread{
+                    if(qrSession!==session||!dialog.isShowing||isFinishing||isDestroyed)return@runOnUiThread
+                    dialog.dismiss()
+                    AlertDialog.Builder(this).setTitle("Вход не выполнен")
+                        .setMessage(if(e is XiaomiQrLogin.LoginError)e.message else "Не удалось связаться с Xiaomi. Проверьте сеть и повторите вход.")
+                        .setPositiveButton("Повторить"){_,_->cloudLogin()}.setNeutralButton("Вручную"){_,_->manualConfig()}.setNegativeButton("Отмена",null).show()
+                }
+            }
+        }
+    }
+    private fun confirmDevice(device:XiaomiQrLogin.Device){
+        val input=EditText(this).apply{hint="IP-адрес пылесоса";setText(device.ip.ifBlank{config.host});isSingleLine=true;inputType=InputType.TYPE_CLASS_TEXT}
+        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
+        box.addView(text("Токен получен. Проверьте IP пылесоса.",16))
+        box.addView(input)
+        val dialog=AlertDialog.Builder(this).setTitle(device.name).setView(box).setPositiveButton("Подключить",null).setNegativeButton("Отмена",null).create()
+        dialog.setOnShowListener{
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+                val ip=input.text.toString().trim()
+                val parts=ip.split(".")
+                if(parts.size!=4||parts.any{it.toIntOrNull()?.let{n->n in 0..255}!=true}){input.error="Введите IPv4";return@setOnClickListener}
+                try{config.save(ip,device.token);dialog.dismiss();verified=false;read()}
                 catch(_:Exception){Toast.makeText(this,"Не удалось безопасно сохранить токен",Toast.LENGTH_LONG).show()}
             }
         }
@@ -138,5 +205,5 @@ class VacuumActivity:Activity(){
             }
         }
     }
-    override fun onDestroy(){worker.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){qrSession?.cancel();qrSession=null;worker.shutdownNow();super.onDestroy()}
 }
