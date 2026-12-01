@@ -142,6 +142,14 @@ internal class XiaomiQrLogin{
     private fun useSession(s:Session){
         uid=s.uid;security=s.security;serviceToken=s.serviceToken
     }
+    fun deviceHistory(s:Session,key:String,type:String):org.json.JSONArray{
+        useSession(s)
+        val now=System.currentTimeMillis()/1000
+        val data=JSONObject().put("did",s.did).put("uid",s.uid).put("key",key).put("type",type)
+            .put("time_start",now-90L*86400).put("time_end",now).put("limit",50)
+        val result=apiResult(s.region,"/user/get_user_device_data",data)
+        return result as? org.json.JSONArray ?: (result as? JSONObject)?.optJSONArray("list") ?: throw LoginError("История: неизвестный формат ответа")
+    }
     fun genericGet(s:Session,props:org.json.JSONArray):org.json.JSONArray{
         useSession(s)
         return apiResult(s.region,"/miotspec/prop/get",JSONObject().put("params",props)) as? org.json.JSONArray

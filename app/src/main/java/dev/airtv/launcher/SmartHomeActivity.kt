@@ -23,7 +23,8 @@ class SmartHomeActivity:Activity(){
     private var session:XiaomiQrLogin?=null
     private var qrDialog:AlertDialog?=null
     private var generation=0
-    private var regionFilter="all"
+    private var regionFilter:Set<String>?=null
+    private val regionPrefs by lazy{getSharedPreferences("smart_home_display",MODE_PRIVATE)}
     private var current:XiaomiQrLogin.Device?=null
     private var definition:SmartSpec.Definition?=null
     private var values=mapOf<Pair<Int,Int>,Any>()
@@ -76,15 +77,16 @@ class SmartHomeActivity:Activity(){
         super.onCreate(savedInstanceState)
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         devices=store.load()
+        regionFilter=regionPrefs.getStringSet("regions",null)?.toSet()
         showHome()
         if(intent.getBooleanExtra("configure",false))connect()
     }
     private fun showHome(message:String=""){
         generation++;busy=false;current=null;definition=null;values=emptyMap();transport=""
-        val list=devices.filter{regionFilter=="all"||it.region==regionFilter}
-        frame("Умный дом",message.ifBlank{if(devices.isEmpty())"Подключите Xiaomi Home для импорта устройств" else "Устройств: "+list.size+" · "+(regions[regionFilter]?:"Все регионы")})
+        val list=devices.filter{regionFilter==null||it.region in regionFilter.orEmpty()}
+        frame("Умный дом",message.ifBlank{if(devices.isEmpty())"Подключите Xiaomi Home для импорта устройств" else "Устройств: "+list.size+" · "+(regionLabel())})
         row(card("＋ Xiaomi Home","Вход по QR · импорт устройств"){connect()},
-            card("Регионы",regions[regionFilter]?:"Все регионы"){chooseRegion()},
+            card("Регионы",regionLabel()){chooseRegion()},
             card("← Назад","Главный экран"){finish()})
         if(list.isNotEmpty()){
             caption("Устройства Xiaomi Home")
@@ -99,9 +101,18 @@ class SmartHomeActivity:Activity(){
             card("Отключить аккаунт","Удалить импорт и сессию",devices.isNotEmpty()){AlertDialog.Builder(this).setTitle("Удалить подключение?").setMessage("Будут удалены импортированные устройства и облачная сессия. Старое отдельное подключение Deerma X70 не изменится.").setPositiveButton("Удалить"){_,_->store.clear();devices=emptyList();showHome()}.setNegativeButton("Отмена",null).show()})
     }
     private var lastReport=""
+    private fun regionLabel():String=regionFilter?.let{set->if(set.isEmpty())"Не выбрано" else set.map{regions[it]?:it}.joinToString(", ")}?:"Все регионы"
     private fun chooseRegion(){
-        val keys=listOf("all")+devices.map{it.region}.distinct().sorted()
-        AlertDialog.Builder(this).setTitle("Регион").setSingleChoiceItems(keys.map{regions[it]?:"Все регионы"}.toTypedArray(),keys.indexOf(regionFilter)){d,n->regionFilter=keys[n];d.dismiss();showHome()}.setNegativeButton("Отмена",null).show()
+        val keys=devices.map{it.region}.distinct().sortedWith(compareBy<String>{if(it=="ru")0 else if(it=="cn")1 else 2}.thenBy{it})
+        if(keys.isEmpty()){AlertDialog.Builder(this).setMessage("Сначала импортируйте устройства").setPositiveButton("Закрыть",null).show();return}
+        val selected=BooleanArray(keys.size){regionFilter==null||keys[it] in regionFilter.orEmpty()}
+        AlertDialog.Builder(this).setTitle("Показывать регионы")
+            .setMultiChoiceItems(keys.map{regions[it]?:it}.toTypedArray(),selected){_,n,checked->selected[n]=checked}
+            .setPositiveButton("Применить"){_,_->
+                regionFilter=keys.filterIndexed{n,_->selected[n]}.toSet().takeUnless{it.size==keys.size}
+                if(regionFilter==null)regionPrefs.edit().remove("regions").apply() else regionPrefs.edit().putStringSet("regions",regionFilter.orEmpty()).apply()
+                showHome()
+            }.setNeutralButton("Все"){_,_->regionFilter=null;regionPrefs.edit().remove("regions").apply();showHome()}.setNegativeButton("Отмена",null).show()
     }
     private fun connect(){
         if(session!=null)return
@@ -131,7 +142,7 @@ class SmartHomeActivity:Activity(){
                     else AlertDialog.Builder(this).setTitle("Найдено устройств: "+found.size)
                         .setMessage(found.groupingBy{it.region}.eachCount().entries.joinToString("\n"){(regions[it.key]?:it.key)+": "+it.value}+"\n\nСохранить зашифрованное подключение? При новом импорте прежний список будет заменен.")
                         .setPositiveButton("Сохранить"){_,_->
-                            try{store.save(found);devices=found;regionFilter="all";showHome("Импорт завершен · "+found.size+" устройств")}
+                            try{store.save(found);devices=found;regionFilter=null;regionPrefs.edit().remove("regions").apply();showHome("Импорт завершен · "+found.size+" устройств")}
                             catch(_:Exception){showHome("Не удалось безопасно сохранить подключение")}
                         }.setNegativeButton("Отмена",null).show()
                 }
@@ -198,7 +209,7 @@ class SmartHomeActivity:Activity(){
         if(v==null)return "Нет данных"
         if(v is Boolean)return if(v)"Вкл." else "Выкл."
         val choice=p.choices.firstOrNull{it.value==v||(it.value is Number&&v is Number&&it.value.toDouble()==v.toDouble())}
-        val unit=when(p.unit){"percentage"->"%";"celsius"->"°C";"microgram-per-cubic-meter"->"мкг/м³";"hours"->"ч";else->p.unit}
+        val unit=when(p.unit){"percentage"->"%";"celsius"->"°C";"microgram-per-cubic-meter"->"мкг/м³";"hours"->"ч";"minutes"->"мин";"seconds"->"с";"square-meter"->"м²";"meter"->"м";"pascal"->"Па";else->p.unit}
         return choice?.title?:v.toString()+(if(unit.isBlank())"" else " "+unit)
     }
     private fun render(d:XiaomiQrLogin.Device,message:String){
@@ -207,19 +218,52 @@ class SmartHomeActivity:Activity(){
             card("↻ Обновить","Авто: Wi-Fi, затем облако",!busy){load(d,true)},
             card("Облако Xiaomi","Проверить облачное управление",!busy){load(d,false)})
         val spec=definition?:return
+        if(d.model.contains(".vacuum.")){
+            row(card("История уборок","Записи Xiaomi Home",!busy){vacuumDetails(d,spec,true)},
+                card("Карта и маршрут","Последние данные робота",!busy){vacuumDetails(d,spec,false)},
+                card("Модель устройства",d.model){AlertDialog.Builder(this).setTitle("Модель пылесоса").setMessage(d.model+" · "+(regions[d.region]?:d.region)).setPositiveButton("Закрыть",null).show()})
+        }
         if(spec.properties.isEmpty()&&spec.actions.isEmpty()){caption("Нет доступных стандартных функций для этой модели");return}
         if(spec.actions.isNotEmpty()){
             caption("Команды")
-            rows(spec.actions.map{a->card(a.title,a.service,!busy&&transport.isNotBlank()){confirm(a.title){send(d,a,null,null)}}})
+            rows(spec.actions.map{a->card(a.title,spec.serviceTitles[a.service]?:a.service,!busy&&transport.isNotBlank()){confirm(a.title){send(d,a,null,null)}}})
         }
         val ordered=spec.properties.sortedWith(compareByDescending<SmartSpec.Property>{it.writable}.thenBy{it.siid}.thenBy{it.piid})
         for((service,props) in ordered.groupBy{it.service}){
-            caption(when(service){"air-purifier"->"Очиститель воздуха";"environment"->"Воздух";"battery"->"Аккумулятор";"vacuum","robot-cleaner"->"Уборка";"filter","filter-2"->"Фильтр";else->service})
+            caption(spec.serviceTitles[service]?:when(service){"air-purifier"->"Очиститель воздуха";"environment"->"Воздух";"battery"->"Аккумулятор";"vacuum","robot-cleaner"->"Уборка";"filter","filter-2"->"Фильтр";else->service})
             rows(props.map{p->
                 val value=values[p.siid to p.piid]
                 val canWrite=p.writable&&!busy&&transport.isNotBlank()
                 card(p.title,format(p,value)+(if(canWrite)" · Изменить" else ""),canWrite){edit(d,p,value)}
             })
+        }
+    }
+    private fun vacuumDetails(d:XiaomiQrLogin.Device,spec:SmartSpec.Definition,history:Boolean){
+        if(busy)return
+        val id=++generation
+        busy=true
+        frame(d.name,if(history)"Получаем историю из облака Xiaomi…" else "Получаем данные карты и маршрута…")
+        row(card("← Назад","Управление"){generation++;busy=false;render(d,"Управление устройством")})
+        worker.execute{
+            try{
+                val result=if(history)VacuumRecords.history(d,spec) else VacuumRecords.map(d,spec,local(d),automaticTransport)
+                runOnUiThread{
+                    if(!alive(id,d))return@runOnUiThread
+                    busy=false
+                    frame(d.name,result.note)
+                    row(card("← Назад","Управление"){generation++;render(d,"Управление устройством")},
+                        card("↻ Обновить",if(history)"История уборок" else "Карта и маршрут"){vacuumDetails(d,spec,history)},
+                        card("Модель",d.model){AlertDialog.Builder(this).setTitle("Модель").setMessage(d.model).setPositiveButton("Закрыть",null).show()})
+                    if(result.points.isNotEmpty()){
+                        caption("Маршрут по полученным координатам; последняя точка — последнее известное положение")
+                        content.addView(VacuumRecords.RouteView(this,result.points),LinearLayout.LayoutParams(-1,dp(300)))
+                    }
+                    for(record in result.records){
+                        caption(record.title)
+                        content.addView(txt(record.detail,16,c("#D4E7F5")),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
+                    }
+                }
+            }catch(e:Exception){runOnUiThread{if(alive(id,d)){busy=false;render(d,"Не удалось получить данные · "+(if(e is XiaomiQrLogin.LoginError)e.message.orEmpty() else e.javaClass.simpleName))}}}
         }
     }
     private fun confirm(title:String,action:()->Unit){
