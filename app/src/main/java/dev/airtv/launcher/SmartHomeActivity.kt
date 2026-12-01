@@ -28,6 +28,7 @@ class SmartHomeActivity:Activity(){
     private var definition:SmartSpec.Definition?=null
     private var values=mapOf<Pair<Int,Int>,Any>()
     private var transport=""
+    private var automaticTransport=true
     private var busy=false
     private lateinit var root:LinearLayout
     private lateinit var header:TextView
@@ -89,7 +90,7 @@ class SmartHomeActivity:Activity(){
             caption("Устройства Xiaomi Home")
             rows(list.sortedWith(compareBy<XiaomiQrLogin.Device>{if(it.region=="ru")0 else if(it.region=="cn")1 else 2}.thenBy{it.name.lowercase()}).map{d->
                 val kind=when{d.model.contains(".vacuum.")->"Робот-пылесос";d.model.contains(".airpurifier.")->"Воздухоочиститель";else->d.model.ifBlank{"Устройство"}}
-                card(d.name,kind+" · "+(regions[d.region]?:d.region)+" · "+(if(d.region=="ru")"Wi-Fi / облако" else "Облако")){open(d)}
+                card(d.name,kind+" · "+(regions[d.region]?:d.region)+" · Авто"){open(d)}
             })
         }
         caption("Ранее подключенный пылесос")
@@ -143,18 +144,18 @@ class SmartHomeActivity:Activity(){
     }
     private fun open(d:XiaomiQrLogin.Device){
         generation++;current=d;definition=null;values=emptyMap();transport=""
-        load(d,d.region=="ru")
+        load(d,true)
     }
     private fun alive(id:Int,d:XiaomiQrLogin.Device)=id==generation&&current===d&&!isFinishing&&!isDestroyed
     private fun local(d:XiaomiQrLogin.Device):VacuumClient?{
         val parts=d.ip.split(".").mapNotNull{it.toIntOrNull()}
         if(parts.size!=4||parts.any{it !in 0..255}||!d.token.matches(Regex("[0-9a-fA-F]{32}")))return null
         if(!(parts[0]==10||parts[0]==192&&parts[1]==168||parts[0]==172&&parts[1] in 16..31))return null
-        return VacuumClient(d.ip,d.token)
+        return VacuumClient(d.ip,d.token,d.session.did.toLongOrNull()?.takeIf{it in 0L..0xffffffffL})
     }
     private fun readValues(d:XiaomiQrLogin.Device,spec:SmartSpec.Definition,mode:String):Map<Pair<Int,Int>,Any>{
         val props=spec.properties.filter{it.readable}
-        if(props.isEmpty())return emptyMap()
+        if(props.isEmpty())error("Нет читаемых свойств для проверки связи")
         val out=mutableMapOf<Pair<Int,Int>,Any>()
         val client=if(mode=="LAN")local(d)?:error("Нет локальных параметров") else null
         val cloud=if(mode=="Cloud")XiaomiQrLogin() else null
@@ -173,7 +174,7 @@ class SmartHomeActivity:Activity(){
         return out
     }
     private fun load(d:XiaomiQrLogin.Device,preferLocal:Boolean){
-        val id=++generation;busy=true
+        val id=++generation;busy=true;automaticTransport=preferLocal
         render(d,"Загружаем спецификацию и состояние…")
         worker.execute{
             var spec:SmartSpec.Definition?=null
@@ -182,7 +183,7 @@ class SmartHomeActivity:Activity(){
                 val result:Map<Pair<Int,Int>,Any>
                 var mode="Cloud"
                 var localResult:Map<Pair<Int,Int>,Any>?=null
-                if(preferLocal&&d.region=="ru"&&local(d)!=null){
+                if(preferLocal&&local(d)!=null){
                     try{localResult=readValues(d,spec,"LAN");mode="LAN"}catch(_:Exception){}
                 }
                 result=localResult?:readValues(d,spec,"Cloud")
@@ -203,8 +204,8 @@ class SmartHomeActivity:Activity(){
     private fun render(d:XiaomiQrLogin.Device,message:String){
         frame(d.name,(regions[d.region]?:d.region)+" · "+d.model+"\n"+message)
         row(card("← Устройства","К списку"){showHome()},
-            card("↻ Обновить",if(d.region=="ru")"Wi-Fi, затем облако" else "Через облако Xiaomi",!busy){load(d,d.region=="ru")},
-            if(d.region=="ru")card("Облако Xiaomi","Проверить облачное управление",!busy){load(d,false)} else card("Удаленное устройство","Только облако Xiaomi",false){})
+            card("↻ Обновить","Авто: Wi-Fi, затем облако",!busy){load(d,true)},
+            card("Облако Xiaomi","Проверить облачное управление",!busy){load(d,false)})
         val spec=definition?:return
         if(spec.properties.isEmpty()&&spec.actions.isEmpty()){caption("Нет доступных стандартных функций для этой модели");return}
         if(spec.actions.isNotEmpty()){
@@ -245,11 +246,17 @@ class SmartHomeActivity:Activity(){
     private fun send(d:XiaomiQrLogin.Device,a:SmartSpec.Action?,p:SmartSpec.Property?,value:Any?){
         if(busy||transport.isBlank()||current!==d)return
         val spec=definition?:return
-        val mode=transport;val id=++generation;busy=true
+        val auto=automaticTransport;val id=++generation;busy=true
         render(d,"Отправляем команду…")
         worker.execute{
             var acknowledged=false
             try{
+                // Only switch transports before sending a write. Never repeat an unconfirmed action.
+                var mode="Cloud"
+                if(auto&&local(d)!=null){
+                    try{readValues(d,spec,"LAN");mode="LAN"}catch(_:Exception){}
+                }
+                if(mode=="Cloud")readValues(d,spec,"Cloud")
                 if(mode=="LAN"){
                     val client=local(d)?:error("Нет локальных параметров")
                     if(a!=null)client.action(a.siid,a.aiid) else if(p!=null&&value!=null)client.genericSet(p.siid,p.piid,value)
@@ -259,7 +266,7 @@ class SmartHomeActivity:Activity(){
                 }
                 acknowledged=true
                 val fresh=readValues(d,spec,mode)
-                runOnUiThread{if(alive(id,d)){values=fresh;busy=false;render(d,"Команда подтверждена · "+mode)}}
+                runOnUiThread{if(alive(id,d)){values=fresh;transport=mode;busy=false;render(d,"Команда подтверждена · "+(if(mode=="LAN")"Wi-Fi" else "облако Xiaomi"))}}
             }catch(e:Exception){
                 val detail=if(e is XiaomiQrLogin.LoginError||e is VacuumClient.ExchangeError)e.message.orEmpty() else e.javaClass.simpleName
                 runOnUiThread{if(alive(id,d)){busy=false;transport="";values=emptyMap();render(d,(if(acknowledged)"Команда принята, статус не получен" else "Команда не подтверждена")+" · "+detail)}}

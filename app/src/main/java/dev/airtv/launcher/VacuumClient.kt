@@ -13,7 +13,7 @@ import org.json.JSONArray
 import kotlin.random.Random
 
 /** Local MiIO transport. No credentials in logs, no cloud, no command retries. */
-internal class VacuumClient(private val host:String, hex:String){
+internal class VacuumClient(private val host:String, hex:String, private val expectedDid:Long?=null){
     private val token=hex.chunked(2).map{it.toInt(16).toByte()}.toByteArray()
     private fun md5(data:ByteArray)=MessageDigest.getInstance("MD5").digest(data)
     private val aesKey=md5(token)
@@ -53,6 +53,7 @@ internal class VacuumClient(private val host:String, hex:String){
             require(h.size>=32 && ByteBuffer.wrap(h).getShort().toInt()==0x2131){"Некорректный ответ устройства"}
             stage="подготовка зашифрованного запроса"
             val did=ByteBuffer.wrap(h).getInt(8)
+            if(expectedDid!=null && (did.toLong() and 0xffffffffL)!=expectedDid)error("MiIO: IP принадлежит другому устройству")
             val stamp=ByteBuffer.wrap(h).getInt(12)
             val id=Random.nextInt(1,10000)
             val json=JSONObject().put("id",id).put("method",method).put("params",params)
