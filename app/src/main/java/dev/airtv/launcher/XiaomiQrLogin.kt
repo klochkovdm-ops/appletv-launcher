@@ -21,7 +21,9 @@ import java.nio.ByteBuffer
  */
 internal class XiaomiQrLogin{
     class LoginError(message:String):Exception(message)
-    class Device(val name:String,val ip:String,val token:String)
+    class Device(val name:String,val ip:String,val token:String,val region:String)
+    var diagnostics=""
+        private set
     private class Response(val code:Int,val bytes:ByteArray){
         fun text()=String(bytes,Charsets.UTF_8)
     }
@@ -110,7 +112,7 @@ internal class XiaomiQrLogin{
         parts.add(nonce)
         return b64(hash("SHA-1",parts.joinToString("&").toByteArray(Charsets.UTF_8)))
     }
-    private fun api(path:String,data:JSONObject):JSONObject{
+    private fun api(region:String,path:String,data:JSONObject):JSONObject{
         checkActive()
         val nonceBytes=ByteBuffer.allocate(12).put(ByteArray(8).also{random.nextBytes(it)}).putInt((System.currentTimeMillis()/60000).toInt()).array()
         val key=hash("SHA-256",decode(security)+nonceBytes)
@@ -120,7 +122,7 @@ internal class XiaomiQrLogin{
         for(k in fields.keys.toList())fields[k]=b64(rc4(key,fields.getValue(k).toByteArray(Charsets.UTF_8)))
         fields["signature"]=sign(path,fields,signed)
         fields["ssecurity"]=security;fields["_nonce"]=b64(nonceBytes)
-        val response=request("https://ru.api.io.mi.com/app"+path+"?"+form(fields),"POST",mapOf(
+        val response=request("https://"+(if(region=="cn")"" else "$region.")+"api.io.mi.com/app"+path+"?"+form(fields),"POST",mapOf(
             "Content-Type" to "application/x-www-form-urlencoded",
             "x-xiaomi-protocal-flag-cli" to "PROTOCAL-HTTP2",
             "MIOT-ENCRYPT-ALGORITHM" to "ENCRYPT-RC4",
@@ -131,7 +133,7 @@ internal class XiaomiQrLogin{
         if(parsed.optInt("code",-1)!=0)throw LoginError("Xiaomi не разрешил получение списка устройств")
         return parsed.optJSONObject("result")?:JSONObject()
     }
-    fun fetch(showQr:(Bitmap)->Unit):List<Device>{
+    fun fetch(showQr:(Bitmap)->Unit,progress:(String)->Unit):List<Device>{
         try{
             val params=linkedMapOf("_qrsize" to "480","qs" to "%3Fsid%3Dxiaomiio%26_json%3Dtrue",
                 "callback" to "https://sts.api.io.mi.com/sts","_hasLogo" to "false","sid" to "xiaomiio","serviceParam" to "",
@@ -164,31 +166,58 @@ internal class XiaomiQrLogin{
             if(sts.code!=200)throw LoginError("Xiaomi не завершил авторизацию")
             serviceToken=cookies.cookieStore.cookies.firstOrNull{it.name=="serviceToken"&&it.value.isNotBlank()}?.value
                 ?:throw LoginError("Xiaomi не выдал разрешение на просмотр устройств")
-            val homes=linkedSetOf<Pair<String,String>>()
-            val own=api("/v2/homeroom/gethome",JSONObject().put("fg",true).put("fetch_share",true).put("fetch_share_dev",true).put("limit",300).put("app_ver",7)).optJSONArray("homelist")
-            for(n in 0 until (own?.length()?:0)){
-                val home=own?.optJSONObject(n)?:continue
-                val id=home.optString("id")
-                if(id.toLongOrNull()!=null)homes.add(id to uid)
-            }
-            try{
-                val shared=api("/v2/user/get_device_cnt",JSONObject().put("fetch_own",true).put("fetch_share",true)).optJSONObject("share")?.optJSONArray("share_family")
+            val found=linkedMapOf<String,Device>()
+            val reports=mutableListOf<String>()
+            val regions=listOf("ru","de","sg","cn","us","tw","in","i2")
+            for(region in regions){
+                checkActive()
+                progress("Вход подтвержден. Поиск устройств: "+region.uppercase(java.util.Locale.ROOT))
+                val homes=linkedSetOf<Pair<String,String>>()
+                val seen=linkedMapOf<String,JSONObject>()
+                var successful=0
+                var failures=0
+                fun query(path:String,data:JSONObject):JSONObject?{
+                    return try{api(region,path,data).also{successful++}}
+                    catch(_:Exception){checkActive();failures++;null}
+                }
+                fun collect(list:org.json.JSONArray?){
+                    for(n in 0 until (list?.length()?:0)){
+                        val item=list?.optJSONObject(n)?:continue
+                        val did=item.optString("did")
+                        if(did.isBlank())continue
+                        val old=seen[did]
+                        if(old==null||!old.optString("token").matches(Regex("[0-9a-fA-F]{32}")))seen[did]=item
+                    }
+                }
+                val own=query("/v2/homeroom/gethome",JSONObject().put("fg",true).put("fetch_share",true).put("fetch_share_dev",true).put("limit",300).put("app_ver",7))?.optJSONArray("homelist")
+                for(n in 0 until (own?.length()?:0)){
+                    val home=own?.optJSONObject(n)?:continue
+                    val id=home.optString("id")
+                    if(id.toLongOrNull()!=null)homes.add(id to uid)
+                }
+                val shared=query("/v2/user/get_device_cnt",JSONObject().put("fetch_own",true).put("fetch_share",true))?.optJSONObject("share")?.optJSONArray("share_family")
                 for(n in 0 until (shared?.length()?:0)){
                     val home=shared?.optJSONObject(n)?:continue
                     val id=home.optString("home_id");val owner=home.optString("home_owner")
                     if(id.toLongOrNull()!=null&&owner.toLongOrNull()!=null)homes.add(id to owner)
                 }
-            }catch(_:Exception){checkActive()}
-            val found=linkedMapOf<String,Device>()
-            for((id,owner) in homes){
-                val devices=api("/v2/home/home_device_list",JSONObject().put("home_id",id.toLong()).put("home_owner",owner.toLong()).put("limit",200).put("get_split_device",true).put("support_smart_home",true)).optJSONArray("device_info")
-                for(n in 0 until (devices?.length()?:0)){
-                    val item=devices?.optJSONObject(n)?:continue
-                    if(item.optString("model")!="deerma.vacuum.a2404")continue
-                    val token=item.optString("token")
-                    if(!token.matches(Regex("[0-9a-fA-F]{32}")))continue
-                    found[item.optString("did",item.optString("localip"))]=Device(item.optString("name","Deerma X70"),item.optString("localip"),token)
+                for((id,owner) in homes){
+                    if(owner.toLongOrNull()==null)continue
+                    collect(query("/v2/home/home_device_list",JSONObject().put("home_id",id.toLong()).put("home_owner",owner.toLong()).put("limit",200).put("get_split_device",true).put("support_smart_home",true))?.optJSONArray("device_info"))
                 }
+                if(seen.values.none{it.optString("model")=="deerma.vacuum.a2404"&&it.optString("token").matches(Regex("[0-9a-fA-F]{32}"))}){
+                    collect(query("/home/device_list",JSONObject().put("getVirtualModel",false).put("getHuamiDevices",0))?.optJSONArray("list"))
+                }
+                val matching=seen.values.filter{it.optString("model")=="deerma.vacuum.a2404"}
+                for(item in matching){
+                    val token=item.optString("token")
+                    if(!token.matches(Regex("[0-9a-fA-F]{32}"))||token.all{it=='0'}||token.all{it=='f'||it=='F'})continue
+                    found[item.optString("did")]=Device(item.optString("name","Deerma X70"),item.optString("localip").takeUnless{it=="null"}.orEmpty(),token,region)
+                }
+                val models=seen.values.map{it.optString("model")}.filter{it.startsWith("deerma.vacuum.")}.distinct().take(6)
+                reports.add(region+": "+(if(successful==0)"ошибка API" else "домов "+homes.size+", устройств "+seen.size+", X70 "+matching.size+(if(matching.isNotEmpty()&&found.isEmpty())" (без токена)" else ""))+(if(failures>0&&successful>0)", ошибок "+failures else "")+(if(models.isNotEmpty())" ["+models.joinToString()+"]" else ""))
+                diagnostics="ID аккаунта: ••••"+uid.takeLast(4)+"\n"+reports.joinToString("\n")
+                if(found.isNotEmpty())break
             }
             return found.values.toList()
         }finally{

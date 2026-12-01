@@ -116,27 +116,27 @@ class VacuumActivity:Activity(){
         val qr=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="QR-код Xiaomi Home"}
         box.addView(message,LinearLayout.LayoutParams(-1,-2))
         box.addView(qr,LinearLayout.LayoutParams(dp(220),dp(220)))
-        val dialog=AlertDialog.Builder(this).setTitle("Xiaomi Home · Россия").setView(box).setNegativeButton("Отмена",null).create()
+        val dialog=AlertDialog.Builder(this).setTitle("Xiaomi Home · Поиск устройств").setView(box).setNegativeButton("Отмена",null).create()
         dialog.setOnDismissListener{session.cancel();if(qrSession===session){qrSession=null;busy=false;state()}}
         dialog.show()
         dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         worker.execute{
             try{
-                val devices=session.fetch{bitmap->runOnUiThread{
+                val devices=session.fetch({bitmap->runOnUiThread{
                     if(qrSession===session&&dialog.isShowing){
                         qr.setImageBitmap(bitmap)
                         message.text="Отсканируйте камерой iPhone и подтвердите вход на сайте Xiaomi."
                     }
-                }}
+                }},{stage->runOnUiThread{if(qrSession===session&&dialog.isShowing){qr.visibility=View.GONE;message.text=stage}}})
                 runOnUiThread{
                     if(qrSession!==session||!dialog.isShowing||isFinishing||isDestroyed)return@runOnUiThread
                     dialog.dismiss()
                     if(devices.isEmpty())AlertDialog.Builder(this).setTitle("X70 не найден")
-                        .setMessage("В аккаунте региона Россия не найден Deerma X70 с доступным токеном.")
+                        .setMessage("X70 с доступным токеном не найден. Проверьте ID аккаунта в Xiaomi Home.\n\n"+session.diagnostics)
                         .setPositiveButton("Вручную"){_,_->manualConfig()}.setNegativeButton("Закрыть",null).show()
                     else if(devices.size==1)confirmDevice(devices[0])
                     else AlertDialog.Builder(this).setTitle("Выберите пылесос")
-                        .setItems(devices.map{it.name+" · "+it.ip}.toTypedArray()){_,n->confirmDevice(devices[n])}.setNegativeButton("Отмена",null).show()
+                        .setItems(devices.map{it.name+" · "+it.region+" · "+it.ip}.toTypedArray()){_,n->confirmDevice(devices[n])}.setNegativeButton("Отмена",null).show()
                 }
             }catch(e:Exception){
                 runOnUiThread{
@@ -150,9 +150,9 @@ class VacuumActivity:Activity(){
         }
     }
     private fun confirmDevice(device:XiaomiQrLogin.Device){
-        val input=EditText(this).apply{hint="IP-адрес пылесоса";setText(device.ip.ifBlank{config.host});isSingleLine=true;inputType=InputType.TYPE_CLASS_TEXT}
+        val input=EditText(this).apply{hint="IP-адрес пылесоса";setText(device.ip.ifBlank{config.host.ifBlank{"192.168.1.123"}});isSingleLine=true;inputType=InputType.TYPE_CLASS_TEXT}
         val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
-        box.addView(text("Токен получен. Проверьте IP пылесоса.",16))
+        box.addView(text("Токен получен · регион "+device.region+". Проверьте IP пылесоса.",16))
         box.addView(input)
         val dialog=AlertDialog.Builder(this).setTitle(device.name).setView(box).setPositiveButton("Подключить",null).setNegativeButton("Отмена",null).create()
         dialog.setOnShowListener{
