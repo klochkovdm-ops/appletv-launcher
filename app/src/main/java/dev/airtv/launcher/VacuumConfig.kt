@@ -38,5 +38,26 @@ internal class VacuumConfig(context:Context){
         val blob=Base64.encodeToString(cipher.iv+cipher.doFinal(token.toByteArray(Charsets.UTF_8)),Base64.NO_WRAP)
         check(prefs.edit().putString("host",ip).putString("secret",blob).commit())
     }
+    fun cloud():XiaomiQrLogin.Session?{
+        val blob=prefs.getString("cloud",null)?:return null
+        return try{
+            val data=Base64.decode(blob,Base64.NO_WRAP)
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,data.copyOfRange(0,12)))
+            val j=org.json.JSONObject(String(cipher.doFinal(data.copyOfRange(12,data.size)),Charsets.UTF_8))
+            val region=j.getString("region")
+            if(region !in listOf("ru","de","sg","cn","us","tw","in","i2"))return null
+            XiaomiQrLogin.Session(j.getString("uid"),j.getString("security"),j.getString("serviceToken"),region,j.getString("did"))
+        }catch(_:Exception){null}
+    }
+    fun saveCloud(s:XiaomiQrLogin.Session){
+        val j=org.json.JSONObject().put("uid",s.uid).put("security",s.security).put("serviceToken",s.serviceToken).put("region",s.region).put("did",s.did)
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,key())
+        check(cipher.iv.size==12)
+        val blob=Base64.encodeToString(cipher.iv+cipher.doFinal(j.toString().toByteArray(Charsets.UTF_8)),Base64.NO_WRAP)
+        check(prefs.edit().putString("cloud",blob).commit())
+    }
+    fun clearCloud(){prefs.edit().remove("cloud").apply()}
     fun clear(){prefs.edit().clear().apply()}
 }

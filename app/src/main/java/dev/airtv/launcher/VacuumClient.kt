@@ -27,7 +27,7 @@ internal class VacuumClient(private val host:String, hex:String){
         DatagramSocket().use{sock->
             sock.connect(address,54321)
             sock.soTimeout=3500
-            fun send(bytes:ByteArray){sock.send(DatagramPacket(bytes,bytes.size))}
+            fun send(bytes:ByteArray){sock.send(DatagramPacket(bytes,bytes.size,address,54321))}
             fun receive():ByteArray{
                 val packet=DatagramPacket(ByteArray(8192),8192)
                 sock.receive(packet)
@@ -36,18 +36,18 @@ internal class VacuumClient(private val host:String, hex:String){
             val hello=ByteArray(32){0xff.toByte()}
             ByteBuffer.wrap(hello).putShort(0x2131.toShort()).putShort(32.toShort())
             send(hello)
-            val h=receive()
+            val h=try{receive()}catch(_:java.net.SocketTimeoutException){error("MiIO: нет ответа на обнаружение (UDP 54321)")}
             require(h.size>=32 && ByteBuffer.wrap(h).getShort().toInt()==0x2131){"Некорректный ответ устройства"}
             val did=ByteBuffer.wrap(h).getInt(8)
             val stamp=ByteBuffer.wrap(h).getInt(12)
-            val id=Random.nextInt(1,Int.MAX_VALUE)
+            val id=Random.nextInt(1,10000)
             val json=JSONObject().put("id",id).put("method",method).put("params",params)
             val payload=crypt(Cipher.ENCRYPT_MODE,(json.toString()+"\u0000").toByteArray(Charsets.UTF_8))
             val msg=ByteBuffer.allocate(32+payload.size).putShort(0x2131.toShort()).putShort((32+payload.size).toShort())
                 .putInt(0).putInt(did).putInt(stamp).put(token).put(payload).array()
             md5(msg).copyInto(msg,16)
             send(msg)
-            val reply=receive()
+            val reply=try{receive()}catch(_:java.net.SocketTimeoutException){error("MiIO: обнаружен, но нет ответа на зашифрованный запрос")}
             require(reply.size>32 && ByteBuffer.wrap(reply).getShort().toInt()==0x2131 &&
                 (ByteBuffer.wrap(reply).getShort(2).toInt() and 0xffff)==reply.size &&
                 ByteBuffer.wrap(reply).getInt(8)==did){"Некорректный ответ устройства"}
@@ -57,7 +57,7 @@ internal class VacuumClient(private val host:String, hex:String){
             require(MessageDigest.isEqual(expected,md5(check))){"Токен не подходит"}
             val response=JSONObject(String(crypt(Cipher.DECRYPT_MODE,reply.copyOfRange(32,reply.size)),Charsets.UTF_8).trimEnd('\u0000'))
             require(response.optInt("id",-1)==id){"Ответ не соответствует запросу"}
-            if(response.has("error"))error("Устройство отклонило запрос")
+            if(response.has("error"))error("MiIO: код ошибки "+(response.optJSONObject("error")?.optInt("code",-1)?:-1))
             return response.get("result")
         }
     }
@@ -70,12 +70,12 @@ internal class VacuumClient(private val host:String, hex:String){
         for(i in 0 until result.length()){
             val row=result.optJSONObject(i)?:continue
             if(row.optInt("code",-1)!=0 || !row.has("value"))continue
-            when(row.optString("did")){
-                "status"->state=row.optInt("value",-1).takeIf{it>=0}
-                "battery"->battery=row.optInt("value",-1).takeIf{it in 0..100}
+            when(row.optInt("siid",if(row.optString("did")=="status")2 else if(row.optString("did")=="battery")3 else -1)){
+                2->state=row.optInt("value",-1).takeIf{it>=0}
+                3->battery=row.optInt("value",-1).takeIf{it in 0..100}
             }
         }
-        check(state!=null || battery!=null){"Локальное чтение MIoT не поддерживается"}
+        check(state!=null || battery!=null){"MiIO: свойства не получены, коды "+(0 until result.length()).joinToString{result.optJSONObject(it)?.optInt("code",-1).toString()}}
         return state to battery
     }
     fun action(siid:Int,aiid:Int){

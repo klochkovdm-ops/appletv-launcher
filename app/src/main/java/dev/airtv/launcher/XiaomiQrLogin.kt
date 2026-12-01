@@ -17,11 +17,12 @@ import java.nio.ByteBuffer
 
 /** One-time user-authorized sign-in. Protocol reference:
  * https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor (MIT).
- * Only Xiaomi HTTPS endpoints; no persisted cloud credentials.
+ * Only Xiaomi HTTPS endpoints; session storage is opt-in in VacuumConfig.
  */
 internal class XiaomiQrLogin{
     class LoginError(message:String):Exception(message)
-    class Device(val name:String,val ip:String,val token:String,val region:String)
+    class Session(val uid:String,val security:String,val serviceToken:String,val region:String,val did:String)
+    class Device(val name:String,val ip:String,val token:String,val region:String,val session:Session)
     var diagnostics=""
         private set
     private class Response(val code:Int,val bytes:ByteArray){
@@ -112,7 +113,7 @@ internal class XiaomiQrLogin{
         parts.add(nonce)
         return b64(hash("SHA-1",parts.joinToString("&").toByteArray(Charsets.UTF_8)))
     }
-    private fun api(region:String,path:String,data:JSONObject):JSONObject{
+    private fun apiResult(region:String,path:String,data:JSONObject):Any{
         checkActive()
         val nonceBytes=ByteBuffer.allocate(12).put(ByteArray(8).also{random.nextBytes(it)}).putInt((System.currentTimeMillis()/60000).toInt()).array()
         val key=hash("SHA-256",decode(security)+nonceBytes)
@@ -130,8 +131,39 @@ internal class XiaomiQrLogin{
         ))
         if(response.code!=200)throw LoginError("Облако Xiaomi недоступно (HTTP "+response.code+")")
         val parsed=json(String(rc4(key,decode(response.text())),Charsets.UTF_8))
-        if(parsed.optInt("code",-1)!=0)throw LoginError("Xiaomi не разрешил получение списка устройств")
-        return parsed.optJSONObject("result")?:JSONObject()
+        if(parsed.optInt("code",-1)!=0)throw LoginError("Xiaomi отклонил запрос (код "+parsed.optInt("code",-1)+")")
+        return parsed.opt("result")?:JSONObject()
+    }
+    private fun api(region:String,path:String,data:JSONObject):JSONObject=apiResult(region,path,data) as? JSONObject ?: JSONObject()
+    private fun useSession(s:Session){
+        uid=s.uid;security=s.security;serviceToken=s.serviceToken
+    }
+    fun cloudStatus(s:Session):Pair<Int?,Int?>{
+        useSession(s)
+        val props=org.json.JSONArray().put(JSONObject().put("did",s.did).put("siid",2).put("piid",1))
+            .put(JSONObject().put("did",s.did).put("siid",3).put("piid",1))
+        val result=apiResult(s.region,"/miotspec/prop/get",JSONObject().put("params",props).put("datasource",1)) as? org.json.JSONArray
+            ?:throw LoginError("Облако не вернуло свойства")
+        var mode:Int?=null
+        var battery:Int?=null
+        val codes=mutableListOf<Int>()
+        for(i in 0 until result.length()){
+            val row=result.optJSONObject(i)?:continue
+            val code=row.optInt("code",-1);codes.add(code)
+            if(code!=0||!row.has("value"))continue
+            when(row.optInt("siid")){
+                2->if(row.optInt("piid")==1)mode=row.optInt("value",-1).takeIf{it>=0}
+                3->if(row.optInt("piid")==1)battery=row.optInt("value",-1).takeIf{it in 0..100}
+            }
+        }
+        if(mode==null&&battery==null)throw LoginError("Облако: свойства недоступны, коды "+codes.joinToString())
+        return mode to battery
+    }
+    fun cloudAction(s:Session,siid:Int,aiid:Int){
+        useSession(s)
+        val result=apiResult(s.region,"/miotspec/action",JSONObject().put("params",JSONObject().put("did",s.did).put("siid",siid).put("aiid",aiid).put("in",org.json.JSONArray())))
+        val row=result as? JSONObject ?: (result as? org.json.JSONArray)?.optJSONObject(0)
+        if(row?.optInt("code",-1)!=0)throw LoginError("Облако: команда не подтверждена, код "+(row?.optInt("code",-1)?:-1))
     }
     fun fetch(showQr:(Bitmap)->Unit,progress:(String)->Unit):List<Device>{
         try{
@@ -211,8 +243,10 @@ internal class XiaomiQrLogin{
                 val matching=seen.values.filter{it.optString("model")=="deerma.vacuum.a2404"}
                 for(item in matching){
                     val token=item.optString("token")
-                    if(!token.matches(Regex("[0-9a-fA-F]{32}"))||token.all{it=='0'}||token.all{it=='f'||it=='F'})continue
-                    found[item.optString("did")]=Device(item.optString("name","Deerma X70"),item.optString("localip").takeUnless{it=="null"}.orEmpty(),token,region)
+                    val validToken=token.takeIf{it.matches(Regex("[0-9a-fA-F]{32}"))&&!it.all{ch->ch=='0'}&&!it.all{ch->ch=='f'||ch=='F'}}.orEmpty()
+                    val did=item.optString("did")
+                    if(did.isBlank())continue
+                    found[did]=Device(item.optString("name","Deerma X70"),item.optString("localip").takeUnless{it=="null"}.orEmpty(),validToken,region,Session(uid,security,serviceToken,region,did))
                 }
                 val models=seen.values.map{it.optString("model")}.filter{it.startsWith("deerma.vacuum.")}.distinct().take(6)
                 reports.add(region+": "+(if(successful==0)"ошибка API" else "домов "+homes.size+", устройств "+seen.size+", X70 "+matching.size+(if(matching.isNotEmpty()&&found.isEmpty())" (без токена)" else ""))+(if(failures>0&&successful>0)", ошибок "+failures else "")+(if(models.isNotEmpty())" ["+models.joinToString()+"]" else ""))
