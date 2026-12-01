@@ -254,6 +254,10 @@ class SmartHomeActivity:Activity(){
                     row(card("← Назад","Управление"){generation++;render(d,"Управление устройством")},
                         card("↻ Обновить",if(history)"История уборок" else "Карта и маршрут"){vacuumDetails(d,spec,history)},
                         card("Модель",d.model){AlertDialog.Builder(this).setTitle("Модель").setMessage(d.model).setPositiveButton("Закрыть",null).show()})
+                    result.floor?.let{bitmap->
+                        caption("План помещения · белый круг — робот, зеленый квадрат — база (если переданы)")
+                        content.addView(ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setImageBitmap(bitmap)},LinearLayout.LayoutParams(-1,dp(360)))
+                    }
                     if(result.points.isNotEmpty()){
                         caption("Маршрут по полученным координатам; последняя точка — последнее известное положение")
                         content.addView(VacuumRecords.RouteView(this,result.points),LinearLayout.LayoutParams(-1,dp(300)))

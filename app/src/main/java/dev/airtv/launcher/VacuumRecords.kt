@@ -13,7 +13,7 @@ import java.util.Locale
 internal object VacuumRecords{
     data class Record(val title:String,val detail:String)
     data class Point(val x:Double,val y:Double)
-    data class Result(val note:String,val records:List<Record> = emptyList(),val points:List<Point> = emptyList())
+    data class Result(val note:String,val records:List<Record> = emptyList(),val points:List<Point> = emptyList(),val floor:Bitmap?=null)
     private fun unpack(v:Any?,depth:Int=0):Any?{
         if(depth>4||v==null||v==JSONObject.NULL)return null
         if(v is String){
@@ -83,6 +83,12 @@ internal object VacuumRecords{
         },records)
     }
     fun map(d:XiaomiQrLogin.Device,spec:SmartSpec.Definition,local:VacuumClient?,auto:Boolean):Result{
+        if(d.model=="viomi.vacuum.v7"){
+            val bytes=XiaomiQrLogin().viomiMap(d.session)
+            val parsed=try{ViomiMapDecoder.decode(bytes)}catch(_:Exception){return Result("Viomi: файл получен ("+bytes.size+" байт), но структура карты не распознана")}
+            return Result("Последняя карта из облака Xiaomi · "+java.text.SimpleDateFormat("HH:mm:ss",Locale("ru")).format(Date())+
+                (if(parsed.robotKnown)" · положение робота из файла" else " · положение робота не передано"),floor=parsed.bitmap)
+        }
         val props=spec.mapProperties.filter{it.name in setOf("cur-cleaning-path","map-list","vacuum-position","robot-position","map-data","map-image","map-url","map-obj-name","trajectory-obj-name")}
         if(props.isEmpty())return Result("В стандартной спецификации нет читаемых данных карты · "+d.model+". Нужен адаптер модели.")
         fun read(lan:Boolean):JSONArray{
@@ -90,7 +96,7 @@ internal object VacuumRecords{
             for(p in props.take(12))params.put(JSONObject().put("did",if(lan)"${p.siid}-${p.piid}" else d.session.did).put("siid",p.siid).put("piid",p.piid))
             return if(lan)requireNotNull(local).genericGet(params) else XiaomiQrLogin().genericGet(d.session,params)
         }
-        val response=if(auto&&local!=null)try{read(true)}catch(_:Exception){read(false)} else read(false)
+        val response=if(auto&&local!=null)try{val a=read(true);if((0 until a.length()).none{a.optJSONObject(it)?.optInt("code",-1)==0})read(false) else a}catch(_:Exception){read(false)} else read(false)
         val rows=mutableListOf<Record>();val points=mutableListOf<Point>()
         for(i in 0 until response.length()){
             val item=response.optJSONObject(i)?:continue
@@ -107,7 +113,7 @@ internal object VacuumRecords{
                 for(n in 0 until v.length()){val j=v.optJSONObject(n)?:continue;rows.add(Record(j.optString("name","Карта"),if(j.optBoolean("cur"))"Текущая карта" else "Сохраненная карта"))}
             }else if(p.name!="cur-cleaning-path")rows.add(Record(p.title,"Данные получены; формат карты требует отдельного декодера"))
         }
-        return Result(if(points.isNotEmpty())"Координаты маршрута получены. План помещения пока не декодирован." else "Карта помещения и положение робота пока не декодированы · "+d.model,rows,points)
+        return Result(if(points.isNotEmpty())"Координаты маршрута получены. План помещения пока не декодирован." else "План помещения не декодирован · "+d.model+". Маршрут может быть пустым вне уборки.",rows,points)
     }
     class RouteView(context:Context,private val points:List<Point>):View(context){
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)

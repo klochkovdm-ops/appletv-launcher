@@ -142,6 +142,29 @@ internal class XiaomiQrLogin{
     private fun useSession(s:Session){
         uid=s.uid;security=s.security;serviceToken=s.serviceToken
     }
+    fun viomiMap(s:Session):ByteArray{
+        useSession(s)
+        val result=apiResult(s.region,"/v2/home/get_interim_file_url",JSONObject().put("obj_name",s.uid+"/"+s.did+"/0")) as? JSONObject
+            ?:throw LoginError("Viomi: облако не вернуло адрес карты")
+        val url=result.optString("url")
+        if(url.isBlank())throw LoginError("Viomi: облако не вернуло адрес карты")
+        return downloadMap(url)
+    }
+    // Signed object URLs contain their own authorization. Never forward account cookies.
+    private fun downloadMap(address:String):ByteArray{
+        val url=try{URL(address)}catch(_:Exception){throw LoginError("Некорректный адрес карты")}
+        if(!trusted(url))throw LoginError("Неизвестный сервер хранения карты")
+        val c=url.openConnection() as HttpsURLConnection
+        c.instanceFollowRedirects=false;c.connectTimeout=10000;c.readTimeout=20000
+        try{
+            if(c.responseCode!=200)throw LoginError("Файл карты: HTTP "+c.responseCode)
+            return c.inputStream.use{input->
+                val out=ByteArrayOutputStream();val buffer=ByteArray(8192)
+                while(true){checkActive();val n=input.read(buffer);if(n<0)break;if(out.size()+n>8*1024*1024)throw LoginError("Файл карты слишком большой");out.write(buffer,0,n)}
+                out.toByteArray()
+            }
+        }finally{c.disconnect()}
+    }
     fun deviceHistory(s:Session,key:String,type:String):org.json.JSONArray{
         useSession(s)
         val now=System.currentTimeMillis()/1000
