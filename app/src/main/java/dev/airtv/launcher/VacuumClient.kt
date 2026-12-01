@@ -16,12 +16,15 @@ import kotlin.random.Random
 internal class VacuumClient(private val host:String, hex:String){
     private val token=hex.chunked(2).map{it.toInt(16).toByte()}.toByteArray()
     private fun md5(data:ByteArray)=MessageDigest.getInstance("MD5").digest(data)
-    private val key=md5(token)
-    private val iv=md5(key+token)
-    private fun crypt(mode:Int,bytes:ByteArray):ByteArray=
-        Cipher.getInstance("AES/CBC/PKCS5Padding").apply{
-            init(mode,SecretKeySpec(key,"AES"),IvParameterSpec(iv))
-        }.doFinal(bytes)
+    private val aesKey=md5(token)
+    private val aesIv=md5(aesKey+token)
+    private fun crypt(mode:Int,bytes:ByteArray):ByteArray{
+        // Avoid Cipher.iv shadowing the MiIO IV inside a Kotlin apply receiver.
+        // Cipher.getIV() is null before init(), which caused NullPointerException.
+        val cipher=Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(mode,SecretKeySpec(aesKey,"AES"),IvParameterSpec(aesIv))
+        return cipher.doFinal(bytes)
+    }
     class ExchangeError(message:String):Exception(message)
     private fun rpc(method:String,params:Any):Any{
         var stage="создание UDP-сокета"
