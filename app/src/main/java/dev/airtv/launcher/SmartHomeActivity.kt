@@ -31,6 +31,11 @@ class SmartHomeActivity:Activity(){
     private var transport=""
     private var automaticTransport=true
     private var busy=false
+    private var page="main"
+    private var homeFilter="all"
+    private var accountPage=false
+    private data class HomeTile(val title:String,val sub:String,val group:String,val open:()->Unit)
+    private val groups=linkedMapOf("clean" to "Уборка","climate" to "Климат","light" to "Освещение","power" to "Питание","remote" to "Пульты и сценарии","other" to "Другие устройства")
     private lateinit var root:LinearLayout
     private lateinit var header:TextView
     private lateinit var status:TextView
@@ -39,7 +44,7 @@ class SmartHomeActivity:Activity(){
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun c(s:String)=Color.parseColor(s)
     private fun txt(s:String,size:Int,color:Int=Color.WHITE)=TextView(this).apply{text=s;textSize=size.toFloat();setTextColor(color);gravity=Gravity.CENTER_VERTICAL}
-    private fun bg(f:Boolean)=GradientDrawable().apply{cornerRadius=dp(12).toFloat();setColor(if(f)c("#D4E7F5") else c("#294658"));if(f)setStroke(dp(2),Color.WHITE)}
+    private fun bg(f:Boolean)=GradientDrawable().apply{cornerRadius=dp(16).toFloat();setColor(if(f)c("#DAEFF8") else c("#253D4D"));setStroke(dp(if(f)2 else 1),if(f)Color.WHITE else c("#3A5262"))}
     private fun card(title:String,sub:String="",enabled:Boolean=true,click:()->Unit):View{
         val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(13),dp(8),dp(13),dp(8));id=View.generateViewId();isFocusable=enabled;isClickable=enabled;isEnabled=enabled;background=bg(false);alpha=if(enabled)1f else .45f}
         val label=txt(title,17).apply{typeface=Typeface.DEFAULT_BOLD;maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END}
@@ -62,7 +67,7 @@ class SmartHomeActivity:Activity(){
             row(*padded.toTypedArray())
         }
     }
-    private fun caption(s:String){content.addView(txt(s,15,c("#D4E7F5")),LinearLayout.LayoutParams(-1,dp(36)))}
+    private fun caption(s:String){content.addView(txt(s,17,c("#C6E3F0")).apply{typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(6)})}
     private fun frame(title:String,message:String){
         root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(30),dp(20),dp(30),dp(16));setBackgroundColor(c("#142530"))}
         header=txt(title,28).apply{typeface=Typeface.DEFAULT_BOLD}
@@ -79,34 +84,76 @@ class SmartHomeActivity:Activity(){
         devices=store.load()
         regionFilter=regionPrefs.getStringSet("regions",null)?.toSet()
         showHome()
-        if(intent.getBooleanExtra("configure",false))connect()
+        if(intent.getBooleanExtra("configure",false))showAccounts()
+    }
+    private fun xGroup(model:String):String=when{
+        model.contains(".vacuum.")->"clean"
+        listOf(".airpurifier.",".aircondition.",".heater.",".fan.",".humidifier.",".thermostat.",".sensor_ht.").any{model.contains(it)}->"climate"
+        listOf(".light.",".lamp.",".strip.").any{model.contains(it)}->"light"
+        listOf(".plug.",".switch.",".outlet.").any{model.contains(it)}->"power"
+        model.contains(".remote.")||model.contains(".ir.")->"remote"
+        else->"other"
+    }
+    private fun tGroup(category:String):String=when(category){
+        "sd","sdj"->"clean"
+        "wk","wkf","qn","kt","fs","jsq","kqjhq","wsdcg"->"climate"
+        "dj","dd","dc","fwd"->"light"
+        "cz","pc","kg"->"power"
+        "wnykq","ykq","infrared"->"remote"
+        else->"other"
     }
     private fun showHome(message:String=""){
-        generation++;busy=false;current=null;definition=null;values=emptyMap();transport=""
+        generation++;busy=false;current=null;definition=null;values=emptyMap();transport="";page="main";accountPage=false
         val list=devices.filter{regionFilter==null||it.region in regionFilter.orEmpty()}
-        frame("Умный дом",message.ifBlank{if(devices.isEmpty())"Подключите Xiaomi Home для импорта устройств" else "Устройств: "+list.size+" · "+(regionLabel())})
-        row(card("＋ Xiaomi Home","Вход по QR · импорт устройств"){connect()},
-            card("Регионы",regionLabel()){chooseRegion()},
-            card("← Назад","Главный экран"){finish()})
-        row(card("Smart Life / Tuya","Подключение и устройства"){startActivity(Intent(this,TuyaActivity::class.java))})
+        val tiles=mutableListOf<HomeTile>()
+        for(d in list){
+            val kind=when{d.model.contains(".vacuum.")->"Робот-пылесос";d.model.contains(".airpurifier.")->"Очиститель воздуха";else->"Xiaomi Home"}
+            tiles.add(HomeTile(d.name,kind+" · "+(regions[d.region]?:d.region),xGroup(d.model)){open(d)})
+        }
         val tuya=TuyaStore(this).devices()
-        if(tuya.length()>0){
-            caption("Устройства Smart Life")
-            rows((0 until tuya.length()).mapNotNull{tuya.optJSONObject(it)}.map{d->card(d.optString("name","Устройство"),"Smart Life · "+TuyaActivity.category(d.optString("category"))){startActivity(Intent(this,TuyaActivity::class.java).putExtra("device",d.optString("id")))}})
+        for(n in 0 until tuya.length()){
+            val d=tuya.optJSONObject(n)?:continue
+            val cat=d.optString("category");val name=d.optString("name","Устройство").let{if(it.equals("thermostat",true))"Термостат" else it}
+            tiles.add(HomeTile(name,TuyaActivity.category(cat)+" · Smart Life",tGroup(cat)){startActivity(Intent(this,TuyaActivity::class.java).putExtra("device",d.optString("id")).putExtra("from_home",true))})
         }
-        if(list.isNotEmpty()){
-            caption("Устройства Xiaomi Home")
-            rows(list.sortedWith(compareBy<XiaomiQrLogin.Device>{if(it.region=="ru")0 else if(it.region=="cn")1 else 2}.thenBy{it.name.lowercase()}).map{d->
-                val kind=when{d.model.contains(".vacuum.")->"Робот-пылесос";d.model.contains(".airpurifier.")->"Воздухоочиститель";else->d.model.ifBlank{"Устройство"}}
-                card(d.name,kind+" · "+(regions[d.region]?:d.region)+" · Авто"){open(d)}
-            })
+        if(devices.none{it.model=="deerma.vacuum.a2404"} && VacuumConfig(this).host.isNotBlank() && (regionFilter==null||"ru" in regionFilter.orEmpty())){
+            tiles.add(HomeTile("Deerma X70","Робот-пылесос · локальное подключение","clean"){startActivity(Intent(this,VacuumActivity::class.java))})
         }
-        caption("Ранее подключенный пылесос")
-        row(card("Deerma X70","Старое подключение и ручной токен"){startActivity(Intent(this,VacuumActivity::class.java))},
-            card("Диагностика","Последний импорт"){AlertDialog.Builder(this).setTitle("Диагностика").setMessage(lastReport.ifBlank{"Выполните импорт устройств"}).setPositiveButton("Закрыть",null).show()},
-            card("Отключить аккаунт","Удалить импорт и сессию",devices.isNotEmpty()){AlertDialog.Builder(this).setTitle("Удалить подключение?").setMessage("Будут удалены импортированные устройства и облачная сессия. Старое отдельное подключение Deerma X70 не изменится.").setPositiveButton("Удалить"){_,_->store.clear();devices=emptyList();showHome()}.setNegativeButton("Отмена",null).show()})
+        if(homeFilter!="all"&&tiles.none{it.group==homeFilter})homeFilter="all"
+        frame("Умный дом",message.ifBlank{if(tiles.isEmpty())"Подключите устройства в настройках" else "${tiles.size} устройств · "+(if(homeFilter=="all")"Все категории" else groups[homeFilter].orEmpty())})
+        row(card("Все устройства",if(homeFilter=="all")"Все категории" else groups[homeFilter].orEmpty()){chooseGroup(tiles)},
+            card("Регионы",regionLabel()){chooseRegion()},card("Настройки дома","Аккаунты и подключения"){showAccounts()})
+        for((group,title) in groups){
+            if(homeFilter!="all"&&homeFilter!=group)continue
+            val items=tiles.filter{it.group==group}.sortedBy{it.title.lowercase()}
+            if(items.isEmpty())continue
+            caption(title)
+            rows(items.map{tile->card(tile.title,tile.sub,click=tile.open)})
+        }
+        if(tuya.length()>0&&(homeFilter=="all"||homeFilter=="remote")){caption("Сценарии");row(card("Smart Life","Запуск сохраненных сценариев"){startActivity(Intent(this,TuyaActivity::class.java).putExtra("scenes",true))})}
+        if(tiles.isEmpty())row(card("Подключить устройства","Xiaomi Home / Smart Life"){showAccounts()})
+        row(card("← Главный экран","AirTV"){finish()})
     }
-    override fun onResume(){super.onResume();if(::root.isInitialized&&current==null&&session==null)showHome()}
+    private fun chooseGroup(tiles:List<HomeTile>){
+        val keys=listOf("all")+groups.keys.filter{k->tiles.any{it.group==k}}
+        AlertDialog.Builder(this).setTitle("Категории устройств")
+            .setSingleChoiceItems(keys.map{if(it=="all")"Все устройства" else groups[it].orEmpty()}.toTypedArray(),keys.indexOf(homeFilter)){dialog,n->homeFilter=keys[n];dialog.dismiss();showHome()}
+            .setNegativeButton("Отмена",null).show()
+    }
+    private fun showAccounts(){
+        generation++;current=null;accountPage=true
+        val tuya=TuyaStore(this)
+        frame("Настройки дома","Управление подключениями")
+        row(card("← Умный дом"){showHome()},card("Xiaomi Home",if(devices.isEmpty())"Подключить" else "Обновить список · "+devices.size){connect()},
+            card("Smart Life / Tuya",if(tuya.session()==null)"Подключить" else "Управление аккаунтом"){startActivity(Intent(this,TuyaActivity::class.java))})
+        caption("Дополнительно")
+        row(card("Регионы Xiaomi",regionLabel()){chooseRegion()},card("Сценарии Smart Life","В том числе ИК-пульты",tuya.session()!=null){startActivity(Intent(this,TuyaActivity::class.java).putExtra("scenes",true))},
+            card("Deerma X70","Резервное ручное подключение"){startActivity(Intent(this,VacuumActivity::class.java))})
+        caption("Обслуживание")
+        row(card("Диагностика","Последний импорт"){AlertDialog.Builder(this).setTitle("Диагностика").setMessage(lastReport.ifBlank{"Выполните импорт устройств"}).setPositiveButton("Закрыть",null).show()},
+            card("Отключить Xiaomi Home","Удалить импорт и сессию",devices.isNotEmpty()){AlertDialog.Builder(this).setTitle("Удалить подключение?").setMessage("Будут удалены импортированные устройства Xiaomi. Старое отдельное подключение X70 и Smart Life не изменятся.").setPositiveButton("Удалить"){_,_->store.clear();devices=emptyList();showAccounts()}.setNegativeButton("Отмена",null).show()})
+    }
+    override fun onResume(){super.onResume();if(::root.isInitialized&&current==null&&session==null){if(accountPage)showAccounts() else showHome()}}
     private var lastReport=""
     private fun regionLabel():String=regionFilter?.let{set->if(set.isEmpty())"Не выбрано" else set.map{regions[it]?:it}.joinToString(", ")}?:"Все регионы"
     private fun chooseRegion(){
@@ -161,7 +208,7 @@ class SmartHomeActivity:Activity(){
         }
     }
     private fun open(d:XiaomiQrLogin.Device){
-        generation++;current=d;definition=null;values=emptyMap();transport=""
+        generation++;current=d;definition=null;values=emptyMap();transport="";page="main"
         load(d,true)
     }
     private fun alive(id:Int,d:XiaomiQrLogin.Device)=id==generation&&current===d&&!isFinishing&&!isDestroyed
@@ -205,7 +252,7 @@ class SmartHomeActivity:Activity(){
                     try{localResult=readValues(d,spec,"LAN");mode="LAN"}catch(_:Exception){}
                 }
                 result=localResult?:readValues(d,spec,"Cloud")
-                runOnUiThread{if(alive(id,d)){definition=spec;values=result;transport=mode;busy=false;render(d,if(mode=="LAN")"Локальная сеть · "+d.ip else "Облако Xiaomi · "+(regions[d.region]?:d.region))}}
+                runOnUiThread{if(alive(id,d)){definition=spec;values=result;transport=mode;busy=false;render(d,if(mode=="LAN")"Подключено по Wi-Fi" else "Подключено через облако")}}
             }catch(e:Exception){
                 val detail=if(e is XiaomiQrLogin.LoginError)e.message.orEmpty() else if(e is VacuumClient.ExchangeError)e.message.orEmpty() else e.message?.takeIf{it in listOf("Для модели нет публичной MIoT-спецификации","Спецификация не соответствует устройству","Устройство не вернуло доступных свойств")}?:e.javaClass.simpleName
                 runOnUiThread{if(alive(id,d)){definition=spec;values=emptyMap();transport="";busy=false;render(d,"Не удалось получить состояние · "+detail)}}
@@ -219,38 +266,87 @@ class SmartHomeActivity:Activity(){
         val unit=when(p.unit){"percentage"->"%";"celsius"->"°C";"microgram-per-cubic-meter"->"мкг/м³";"hours"->"ч";"minutes"->"мин";"seconds"->"с";"square-meter"->"м²";"meter"->"м";"pascal"->"Па";else->p.unit}
         return choice?.title?:v.toString()+(if(unit.isBlank())"" else " "+unit)
     }
-    private fun render(d:XiaomiQrLogin.Device,message:String){
-        frame(d.name,(regions[d.region]?:d.region)+" · "+d.model+"\n"+message)
-        row(card("← Устройства","К списку"){showHome()},
-            card("↻ Обновить","Авто: Wi-Fi, затем облако",!busy){load(d,true)},
-            card("Облако Xiaomi","Проверить облачное управление",!busy){load(d,false)})
-        val spec=definition?:return
-        if(d.model.contains(".vacuum.")){
-            row(card("История уборок","Записи Xiaomi Home",!busy){vacuumDetails(d,spec,true)},
-                card("Карта и маршрут","Последние данные робота",!busy){vacuumDetails(d,spec,false)},
-                card("Модель устройства",d.model){AlertDialog.Builder(this).setTitle("Модель пылесоса").setMessage(d.model+" · "+(regions[d.region]?:d.region)).setPositiveButton("Закрыть",null).show()})
-        }
-        if(spec.properties.isEmpty()&&spec.actions.isEmpty()){caption("Нет доступных стандартных функций для этой модели");return}
-        if(spec.actions.isNotEmpty()){
-            caption("Команды")
-            rows(spec.actions.map{a->card(a.title,spec.serviceTitles[a.service]?:a.service,!busy&&transport.isNotBlank()){confirm(a.title){send(d,a,null,null)}}})
-        }
-        val ordered=spec.properties.sortedWith(compareByDescending<SmartSpec.Property>{it.writable}.thenBy{it.siid}.thenBy{it.piid})
-        for((service,props) in ordered.groupBy{it.service}){
-            caption(spec.serviceTitles[service]?:when(service){"air-purifier"->"Очиститель воздуха";"environment"->"Воздух";"battery"->"Аккумулятор";"vacuum","robot-cleaner"->"Уборка";"filter","filter-2"->"Фильтр";else->service})
-            rows(props.map{p->
-                val value=values[p.siid to p.piid]
-                val canWrite=p.writable&&!busy&&transport.isNotBlank()
-                card(p.title,format(p,value)+(if(canWrite)" · Изменить" else ""),canWrite){edit(d,p,value)}
-            })
+    private fun isSupply(p:SmartSpec.Property):Boolean{
+        val n=p.name.lowercase()
+        return p.service.contains("filter")||listOf("brush-life","brush-hours","hypa-life","hypa-hours","mop-life","mop-hours","filter-life","filter-left","dust-bag","consumable","brush-left").any{n.contains(it)}
+    }
+    private fun mainProperty(p:SmartSpec.Property):Boolean=!isSupply(p)&&p.name in setOf("on","status","battery-level","charging-state","mode","fan-level","speed-level","brightness","color-temperature","pm2.5-density","pm10-density","relative-humidity","temperature","target-temperature","target-humidity","suction-level","suction-state","water-level","water-state","sweep-type","cleaning-time","cleaning-area","fault")
+    private fun mainAction(a:SmartSpec.Action)=a.name!="start-dust-collection"
+    private fun serviceTitle(spec:SmartSpec.Definition,service:String)=spec.serviceTitles[service]?:when(service){"air-purifier"->"Очиститель воздуха";"environment"->"Воздух";"battery"->"Аккумулятор";"vacuum","robot-cleaner"->"Уборка";"filter","filter-2"->"Фильтр";else->service}
+    private fun propertyCard(d:XiaomiQrLogin.Device,p:SmartSpec.Property):View{
+        val value=values[p.siid to p.piid]
+        val editable=p.writable&&!busy&&transport.isNotBlank()
+        return card(p.title,format(p,value)+(if(editable)" · Изменить" else ""),true){
+            if(editable)edit(d,p,value) else AlertDialog.Builder(this).setTitle(p.title).setMessage(format(p,value)).setPositiveButton("Закрыть",null).show()
         }
     }
+    private fun metric(label:String,value:String):View=LinearLayout(this).apply{
+        orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(8),dp(8),dp(8),dp(8));background=bg(false)
+        addView(txt(label,14,c("#B3C9D7")).apply{gravity=Gravity.CENTER})
+        addView(txt(value,30).apply{gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD;maxLines=2})
+    }
+    private fun render(d:XiaomiQrLogin.Device,message:String){
+        val vacuum=d.model.contains(".vacuum.")
+        val purifier=d.model.contains(".airpurifier.")
+        val subtitle=when(page){"supplies"->"Расходники";"settings"->"Настройки устройства";"diagnostics"->"Диагностика";else->message}
+        frame(d.name,subtitle)
+        if(page!="main"){
+            row(card("← Управление"){page="main";render(d,connectionLabel())},card("↻ Обновить","Состояние устройства",!busy){load(d,automaticTransport)})
+        }else row(card("← Устройства","К списку"){showHome()},card("↻ Обновить","Проверить состояние",!busy){load(d,true)},
+            card("Настройки","Дополнительные функции",!busy){page="settings";render(d,connectionLabel())})
+        val spec=definition
+        if(page=="diagnostics"){
+            caption("Подключение")
+            row(card("Модель",d.model){AlertDialog.Builder(this).setTitle("Модель").setMessage(d.model).setPositiveButton("Закрыть",null).show()},
+                card("Регион",regions[d.region]?:d.region){},card("Способ связи",connectionLabel()){})
+            row(card("Проверить облако","Принудительный запрос",!busy){load(d,false)},card("Автоматически","Wi-Fi, затем облако",!busy){load(d,true)})
+            if(message.isNotBlank())content.addView(txt(message,14))
+            return
+        }
+        if(spec==null){
+            if(page=="settings")row(card("Диагностика"){page="diagnostics";render(d,message)})
+            return
+        }
+        if(page=="supplies"){
+            val supplies=spec.properties.filter(::isSupply)
+            if(supplies.isEmpty())caption("Устройство не передает данные о расходниках")
+            for((service,props) in supplies.groupBy{it.service}){caption(serviceTitle(spec,service));rows(props.map{propertyCard(d,it)})}
+            return
+        }
+        if(page=="settings"){
+            row(card("Расходники","Фильтры, щетки, салфетки"){page="supplies";render(d,connectionLabel())},card("Диагностика","Модель и подключение"){page="diagnostics";render(d,message)})
+            val more=spec.properties.filter{!mainProperty(it)&&!isSupply(it)}
+            for((service,props) in more.groupBy{it.service}){caption(serviceTitle(spec,service));rows(props.map{propertyCard(d,it)})}
+            val extra=spec.actions.filter{!mainAction(it)}
+            if(extra.isNotEmpty()){caption("Обслуживание");rows(extra.map{a->card(a.title,"",!busy&&transport.isNotBlank()){confirm(a.title){send(d,a,null,null)}}})}
+            return
+        }
+        if(spec.properties.isEmpty()&&spec.actions.isEmpty()){caption("Нет доступных стандартных функций для этой модели");return}
+        val primary=spec.properties.filter(::mainProperty)
+        val priority=if(vacuum)listOf("status","battery-level","cleaning-area","cleaning-time") else if(purifier)listOf("pm2.5-density","temperature","relative-humidity") else listOf("status","temperature","relative-humidity")
+        val metrics=priority.mapNotNull{name->primary.firstOrNull{it.name==name&&values.containsKey(it.siid to it.piid)}}.take(3)
+        if(metrics.isNotEmpty()){
+            val line=LinearLayout(this)
+            for(p in metrics)line.addView(metric(p.title,format(p,values[p.siid to p.piid])),LinearLayout.LayoutParams(0,dp(100),1f).apply{setMargins(dp(4),dp(6),dp(4),dp(6))})
+            content.addView(line)
+        }
+        val actions=spec.actions.filter(::mainAction).sortedBy{a->when(a.name){"start-sweep","start-sweeping","start-clean","start-vacuum"->0;"pause-sweeping","pause-sweep"->1;"stop-sweeping","stop-sweep","stop-clean"->2;"start-charge","return-to-dock"->3;else->4}}
+        if(actions.isNotEmpty()){caption("Управление");rows(actions.map{a->card(a.title,"",!busy&&transport.isNotBlank()){confirm(a.title){send(d,a,null,null)}}})}
+        val controls=primary.filter{p->p !in metrics&&(p.name!="fault"||((values[p.siid to p.piid] as? Number)?.toDouble()?.let{it!=0.0}==true))}.sortedByDescending{it.writable}
+        if(controls.isNotEmpty()){caption(if(vacuum)"Параметры уборки" else "Состояние и управление");rows(controls.map{propertyCard(d,it)})}
+        if(vacuum){
+            caption("Карты и уборки")
+            row(card("Карта и маршрут","План помещения",!busy){vacuumDetails(d,spec,false)},card("История уборок","Предыдущие уборки",!busy){vacuumDetails(d,spec,true)},card("Расходники","Щетки, фильтр, салфетки",!busy){page="supplies";render(d,connectionLabel())})
+        }else if(spec.properties.any(::isSupply))row(card("Расходники","Состояние фильтров"){page="supplies";render(d,connectionLabel())})
+        if(primary.isEmpty()&&actions.isEmpty())caption("Дополнительные параметры доступны в настройках")
+    }
+    private fun connectionLabel()=when(transport){"LAN"->"Подключено по Wi-Fi";"Cloud"->"Подключено через облако";else->"Нет подтвержденного подключения"}
     private fun vacuumDetails(d:XiaomiQrLogin.Device,spec:SmartSpec.Definition,history:Boolean){
         if(busy)return
         val id=++generation
-        busy=true
+        busy=true;page=if(history)"history" else "map"
         frame(d.name,if(history)"Получаем историю из облака Xiaomi…" else "Получаем данные карты и маршрута…")
-        row(card("← Назад","Управление"){generation++;busy=false;render(d,"Управление устройством")})
+        row(card("← Назад","Управление"){generation++;busy=false;page="main";render(d,connectionLabel())})
         worker.execute{
             try{
                 val result=if(history)VacuumRecords.history(d,spec,local(d),automaticTransport) else VacuumRecords.map(d,spec,local(d),automaticTransport)
@@ -258,9 +354,9 @@ class SmartHomeActivity:Activity(){
                     if(!alive(id,d))return@runOnUiThread
                     busy=false
                     frame(d.name,result.note)
-                    row(card("← Назад","Управление"){generation++;render(d,"Управление устройством")},
+                    row(card("← Назад","Управление"){generation++;page="main";render(d,connectionLabel())},
                         card("↻ Обновить",if(history)"История уборок" else "Карта и маршрут"){vacuumDetails(d,spec,history)},
-                        card("Модель",d.model){AlertDialog.Builder(this).setTitle("Модель").setMessage(d.model).setPositiveButton("Закрыть",null).show()})
+                        card("Диагностика","Технические сведения"){AlertDialog.Builder(this).setTitle("Диагностика").setMessage(d.model+" · "+(regions[d.region]?:d.region)+"\n"+result.records.filter{it.title.startsWith("Диагностика")}.joinToString("\n"){it.detail}.ifBlank{"Нет дополнительных сведений"}).setPositiveButton("Закрыть",null).show()})
                     result.floor?.let{bitmap->
                         caption("План помещения · белый круг — робот, зеленый квадрат — база (если переданы)")
                         content.addView(ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setImageBitmap(bitmap)},LinearLayout.LayoutParams(-1,dp(360)))
@@ -269,12 +365,12 @@ class SmartHomeActivity:Activity(){
                         caption("Маршрут по полученным координатам; последняя точка — последнее известное положение")
                         content.addView(VacuumRecords.RouteView(this,result.points),LinearLayout.LayoutParams(-1,dp(300)))
                     }
-                    for(record in result.records){
+                    for(record in result.records.filterNot{it.title.startsWith("Диагностика")}){
                         caption(record.title)
                         content.addView(txt(record.detail,16,c("#D4E7F5")),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
                     }
                 }
-            }catch(e:Exception){runOnUiThread{if(alive(id,d)){busy=false;render(d,"Не удалось получить данные · "+(if(e is XiaomiQrLogin.LoginError)e.message.orEmpty() else e.javaClass.simpleName))}}}
+            }catch(e:Exception){runOnUiThread{if(alive(id,d)){busy=false;page="main";render(d,"Не удалось получить данные · "+(if(e is XiaomiQrLogin.LoginError)e.message.orEmpty() else e.javaClass.simpleName))}}}
         }
     }
     private fun confirm(title:String,action:()->Unit){
@@ -328,6 +424,6 @@ class SmartHomeActivity:Activity(){
             }
         }
     }
-    override fun onBackPressed(){if(current!=null)showHome() else super.onBackPressed()}
+    override fun onBackPressed(){val d=current;if(d!=null&&page!="main"){if(page=="history"||page=="map"){generation++;busy=false};page="main";render(d,connectionLabel())}else if(d!=null||accountPage)showHome() else super.onBackPressed()}
     override fun onDestroy(){generation++;session?.cancel();qrDialog?.dismiss();worker.shutdownNow();super.onDestroy()}
 }

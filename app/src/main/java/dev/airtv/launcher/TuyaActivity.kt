@@ -26,13 +26,16 @@ class TuyaActivity:Activity(){
     @Volatile private var generation=0
     private var busy=false
     private var current:String?=null
+    private var advanced=false
+    private var lastDevice:JSONObject?=null
+    private var lastSpec:JSONObject?=null
     private lateinit var content:LinearLayout
     private lateinit var status:TextView
     private var loginDialog:AlertDialog?=null
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun c(s:String)=Color.parseColor(s)
     private fun text(s:String,n:Int)=TextView(this).apply{text=s;textSize=n.toFloat();setTextColor(Color.WHITE)}
-    private fun background(f:Boolean)=GradientDrawable().apply{cornerRadius=dp(12).toFloat();setColor(if(f)c("#D4E7F5") else c("#294658"))}
+    private fun background(f:Boolean)=GradientDrawable().apply{cornerRadius=dp(16).toFloat();setColor(if(f)c("#DAEFF8") else c("#253D4D"));setStroke(dp(if(f)2 else 1),if(f)Color.WHITE else c("#3A5262"))}
     private fun card(title:String,sub:String="",enabled:Boolean=true,action:()->Unit):View{
         val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8));isFocusable=enabled;isClickable=enabled;background=background(false)}
         val a=text(title,17).apply{maxLines=2};val b=text(sub,12).apply{maxLines=3}
@@ -51,12 +54,12 @@ class TuyaActivity:Activity(){
     }
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);window.decorView.systemUiVisibility=5894
         val id=intent.getStringExtra("device")
-        if(id!=null&&store.session()!=null)open(id) else home()
+        if(intent.getBooleanExtra("scenes",false)&&store.session()!=null)scenes() else if(id!=null&&store.session()!=null)open(id) else home()
     }
     private fun valid(id:Int)=id==generation&&!isFinishing&&!isDestroyed
     private fun error(e:Exception)=if(e is TuyaClient.Failure)e.message.orEmpty() else e.javaClass.simpleName
     private fun home(note:String=""){
-        generation++;busy=false;current=null
+        generation++;busy=false;current=null;advanced=false
         val saved=store.devices()
         frame("Smart Life / Tuya",note.ifBlank{if(store.session()==null)"Подключите аккаунт по QR-коду" else "Облачное подключение · "+saved.length()+" устройств"})
         row(card("Подключить аккаунт",if(store.rememberedCode()!=null)"Вход по QR" else "Первый вход · код и QR"){login()},card("Обновить","Список устройств",store.session()!=null){refresh()},card("← Назад","Умный дом"){finish()})
@@ -133,21 +136,25 @@ class TuyaActivity:Activity(){
         }
     }
     private fun render(d:JSONObject,spec:JSONObject,note:String){
+        lastDevice=d;lastSpec=spec
         if(d.optString("category") in setOf("wk","wkf","qn")){renderThermostat(d,spec,note);return}
         val id=d.getString("id");val online=d.optBoolean("online",false)
         frame(d.optString("name","Устройство"),note.ifBlank{category(d.optString("category"))+" · Облако · "+if(online)"В сети" else "Не в сети"})
-        row(card("← Устройства"){home()},card("↻ Обновить"){open(id)},card("Сценарии","ИК-команды"){scenes()})
+        val remote=d.optString("category") in setOf("wnykq","ykq","infrared")
+        row(card("← Устройства"){backToDevices()},card("↻ Обновить"){open(id)},if(remote)card("Сценарии","ИК-команды"){scenes()} else card(if(advanced)"Основное" else "Настройки","Дополнительные параметры"){advanced=!advanced;render(d,spec,"")})
         val functions=index(spec.optJSONArray("functions"));val ranges=index(spec.optJSONArray("status"));val states=index(d.optJSONArray("status"))
         val keys=(functions.keys+states.keys).filter{it.isNotBlank()}.distinct()
-        val cards=keys.map{code->
+        val primary=setOf("switch","switch_1","switch_led","bright_value","bright_value_v2","temp_value","temp_value_v2","colour_data","colour_data_v2","mode","work_mode","cur_power","cur_current","cur_voltage","add_ele")
+        val selected=keys.filter{code-> val main=code in primary||code.matches(Regex("switch_[2-9]"));if(advanced)!main else main}
+        val cards=selected.sortedBy{if(it.startsWith("switch"))0 else if(it.startsWith("bright"))1 else if(it.startsWith("colour"))2 else 3}.map{code->
             val f=functions[code];val meta=f?:ranges[code];val type=f?.optString("type").orEmpty().lowercase()
             val supported=code in setOf("switch","switch_1","switch_led","temp_set","temp_set_f","mode","work_mode","bright_value","bright_value_v2","temp_value","temp_value_v2","colour_data_v2")||code.matches(Regex("switch_[2-9]"))
             val editable=online&&f!=null&&supported&&(type in setOf("boolean","integer","enum")||code=="colour_data_v2"&&type=="json")
             val value=states[code]?.opt("value")
-            card(names[code]?:code,display(code,value,meta)+(if(editable)" · Изменить" else ""),editable){if(f!=null)edit(id,code,f,value)}
+            card(names[code]?:code,display(code,value,meta)+(if(editable)" · Изменить" else "")){if(editable&&f!=null){if(type=="boolean"&&value is Boolean&&code.startsWith("switch"))send(id,code,!value) else edit(id,code,f,value)}else AlertDialog.Builder(this).setTitle(names[code]?:code).setMessage(display(code,value,meta)).setPositiveButton("Закрыть",null).show()}
         }
         rows(cards)
-        if(cards.none{it.isFocusable})content.addView(text("Нет доступных команд. Для ИК-пульта используйте сценарии Smart Life, созданные на телефоне.",16))
+        if(remote)content.addView(text("Команды ИК-пульта доступны через сценарии Smart Life.",16)) else if(cards.isEmpty())content.addView(text(if(advanced)"Нет дополнительных параметров" else "Основные параметры не переданы. Откройте настройки.",16))
     }
     // Known BHT-002 behavior: product IAYz2WK1th0cMLmL uses raw half-degrees
     // for both temp_set and upper_temp, despite incorrect cloud scale metadata.
@@ -193,7 +200,7 @@ class TuyaActivity:Activity(){
         val roomUnit=if(currentCode?.endsWith("_f")==true)"°F" else "°C"
         val title=d.optString("name").let{if(it.isBlank()||it.equals("thermostat",true))"Термостат" else it}
         frame(title,note.ifBlank{"Smart Life · "+if(online)"В сети" else "Не в сети"})
-        row(card("← Устройства"){home()},card("↻ Обновить"){open(id)},card("Питание",if(raw("switch")==true)"Включено" else if(raw("switch")==false)"Выключено" else "Нет данных",online&&functions["switch"]?.optString("type")?.equals("Boolean",true)==true&&raw("switch") is Boolean){send(id,"switch",raw("switch")!=true)})
+        row(card("← Устройства"){backToDevices()},card("↻ Обновить"){open(id)},card("Питание",if(raw("switch")==true)"Включено" else if(raw("switch")==false)"Выключено" else "Нет данных",online&&functions["switch"]?.optString("type")?.equals("Boolean",true)==true&&raw("switch") is Boolean){send(id,"switch",raw("switch")!=true)})
         fun metric(label:String,value:String,sub:String):View{
             return LinearLayout(this).apply{
                 orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(10),dp(10),dp(10),dp(10))
@@ -247,11 +254,10 @@ class TuyaActivity:Activity(){
                 card(names[code]?:code,display(code,value,fn?:ranges[code]),editable){if(fn!=null)edit(id,code,fn,value)}
             })
         }
-        row(card("Диагностика","Модель и исходные показания"){AlertDialog.Builder(this).setTitle("Диагностика термостата").setMessage(
+        row(card("Настройки термостата","Диагностика и сверка шкалы"){AlertDialog.Builder(this).setTitle("Настройки термостата").setItems(arrayOf("Диагностика","Сбросить сверку")){_,n->if(n==0){AlertDialog.Builder(this).setTitle("Диагностика термостата").setMessage(
             "Product ID: "+product.ifBlank{"не передан"}+"\nШкала: "+(if(half)"0,5 °C на единицу" else if(pending)"требуется подтверждение" else "по спецификации")+"\n"+
             listOf("temp_set","temp_current","upper_temp","temp_set_f","temp_current_f","temp_current_internal").filter{states.containsKey(it)}.joinToString("\n"){code->code+": "+raw(code)+"; scale="+values(ranges[code]?:functions[code]).optString("scale","—")}
-        ).setPositiveButton("Закрыть",null).show()},
-        card("Сбросить сверку","Вернуть проверку шкалы",confirmed){thermostatPrefs.edit().remove("half:"+id+":"+product).apply();renderThermostat(d,spec,"Сверка сброшена")})
+        ).setPositiveButton("Закрыть",null).show()}else if(confirmed){thermostatPrefs.edit().remove("half:"+id+":"+product).apply();renderThermostat(d,spec,"Сверка сброшена")}else Toast.makeText(this,"Нет сохраненной сверки",Toast.LENGTH_SHORT).show()}.setNegativeButton("Закрыть",null).show()})
     }
     private fun edit(id:String,code:String,f:JSONObject,v:Any?){
         val title=names[code]?:code;val meta=values(f)
@@ -286,6 +292,7 @@ class TuyaActivity:Activity(){
             rows((0 until a.length()).mapNotNull{a.optJSONObject(it)}.filter{it.optString("scene_id").isNotBlank()}.map{j->card(j.optString("name"),"Запустить"){AlertDialog.Builder(this).setTitle(j.optString("name")).setMessage("Выполнить сценарий?").setPositiveButton("Выполнить"){_,_->val gen=++generation;status.text="Отправляем…";worker.execute{try{TuyaClient(store).trigger(j.getString("homeId"),j.getString("scene_id"));runOnUiThread{if(valid(gen)){status.text="Сценарий принят";scenes()}}}catch(e:Exception){runOnUiThread{if(valid(gen))status.text=error(e)}}}}.setNegativeButton("Отмена",null).show()}})
         }}}catch(e:Exception){runOnUiThread{if(valid(id))status.text=error(e)}}}
     }
-    override fun onBackPressed(){if(current!=null)home() else super.onBackPressed()}
+    private fun backToDevices(){if(intent.getBooleanExtra("from_home",false))finish() else home()}
+    override fun onBackPressed(){if(current!=null&&advanced){advanced=false;val d=lastDevice;val s=lastSpec;if(d!=null&&s!=null)render(d,s,"") else backToDevices()}else if(current!=null)backToDevices() else super.onBackPressed()}
     override fun onDestroy(){generation++;loginDialog?.dismiss();worker.shutdownNow();super.onDestroy()}
 }
