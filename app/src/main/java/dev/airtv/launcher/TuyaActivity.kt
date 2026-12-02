@@ -59,15 +59,20 @@ class TuyaActivity:Activity(){
         generation++;busy=false;current=null
         val saved=store.devices()
         frame("Smart Life / Tuya",note.ifBlank{if(store.session()==null)"Подключите аккаунт по QR-коду" else "Облачное подключение · "+saved.length()+" устройств"})
-        row(card("Подключить аккаунт","Код пользователя и QR"){login()},card("Обновить","Список устройств",store.session()!=null){refresh()},card("← Назад","Умный дом"){finish()})
+        row(card("Подключить аккаунт",if(store.rememberedCode()!=null)"Вход по QR" else "Первый вход · код и QR"){login()},card("Обновить","Список устройств",store.session()!=null){refresh()},card("← Назад","Умный дом"){finish()})
         rows((0 until saved.length()).mapNotNull{saved.optJSONObject(it)}.map{d->card(d.optString("name"),category(d.optString("category"))){open(d.optString("id"))}})
         row(card("Сценарии Smart Life","В том числе команды ИК-пульта",store.session()!=null){scenes()},card("Отключить","Удалить сохраненную сессию",store.session()!=null){AlertDialog.Builder(this).setTitle("Отключить Smart Life?").setPositiveButton("Удалить"){_,_->store.clear();home()}.setNegativeButton("Отмена",null).show()})
     }
     private fun login(){
+        val saved=store.rememberedCode()
+        if(saved!=null){qrLogin(saved);return}
+        enterCode()
+    }
+    private fun enterCode(){
         val input=EditText(this).apply{hint="Код пользователя";isSingleLine=true;inputType=InputType.TYPE_CLASS_TEXT}
-        val dialog=AlertDialog.Builder(this).setTitle("Smart Life: код пользователя").setMessage("На iPhone: Smart Life → Я → Настройки → Учетная запись и безопасность → Код пользователя. Введите его здесь. QR-вход использует совместимый механизм Home Assistant; отдельной регистрации разработчика не требуется.").setView(input).setPositiveButton("Продолжить",null).setNegativeButton("Отмена",null).create()
+        val dialog=AlertDialog.Builder(this).setTitle("Smart Life: код пользователя").setMessage("На iPhone: Smart Life → Я → Настройки → Учетная запись и безопасность → Код пользователя. Введите его один раз. Код будет сохранен в зашифрованном виде для последующего QR-входа. QR-вход использует совместимый механизм Home Assistant; отдельной регистрации разработчика не требуется.").setView(input).setPositiveButton("Продолжить",null).setNegativeButton("Отмена",null).create()
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-            val code=input.text.toString().trim();if(!code.matches(Regex("[A-Za-z0-9_-]{4,80}"))){input.error="Проверьте код";return@setOnClickListener};dialog.dismiss();qrLogin(code)
+            val code=input.text.toString().trim();if(!code.matches(Regex("[A-Za-z0-9_-]{4,80}"))){input.error="Проверьте код";return@setOnClickListener};try{store.rememberCode(code)}catch(_:Exception){input.error="Не удалось безопасно сохранить код";return@setOnClickListener};dialog.dismiss();qrLogin(code)
         }};dialog.show()
     }
     private fun qrLogin(code:String){
@@ -75,7 +80,7 @@ class TuyaActivity:Activity(){
         val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(14),dp(10),dp(14),dp(10))}
         val msg=text("Получаем QR-код…",16);val qr=ImageView(this)
         layout.addView(msg);layout.addView(qr,LinearLayout.LayoutParams(dp(220),dp(220)))
-        val dialog=AlertDialog.Builder(this).setTitle("Вход в Smart Life").setView(layout).setNegativeButton("Отмена",null).create()
+        val dialog=AlertDialog.Builder(this).setTitle("Вход в Smart Life").setView(layout).setNeutralButton("Другой код"){_,_->enterCode()}.setNegativeButton("Отмена",null).create()
         loginDialog=dialog;dialog.setOnDismissListener{generation++;loginDialog=null};dialog.show();dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         worker.execute{
             try{
@@ -88,7 +93,12 @@ class TuyaActivity:Activity(){
                 var auth:JSONObject?=null
                 while(android.os.SystemClock.elapsedRealtime()<deadline&&!Thread.currentThread().isInterrupted){
                     if(generation!=id)break
-                    Thread.sleep(2500);auth=client.poll(code,token);if(auth!=null)break
+                    Thread.sleep(3000)
+                    try{auth=client.poll(code,token)}catch(e:TuyaClient.Failure){
+                        if(!e.message.orEmpty().contains("не ответил вовремя"))throw e
+                        runOnUiThread{if(valid(id)&&dialog.isShowing)msg.text="Сервер отвечает медленно. Подтвердите вход в Smart Life; повторяем проверку."}
+                    }
+                    if(auth!=null)break
                 }
                 val result=auth?:throw TuyaClient.Failure("Вход не подтвержден или код истек")
                 runOnUiThread{if(valid(id)&&dialog.isShowing){dialog.dismiss();AlertDialog.Builder(this).setTitle("Сохранить подключение?").setMessage("Облачная сессия хранится на приставке в зашифрованном виде. Удалить ее можно в меню Smart Life.").setPositiveButton("Сохранить"){_,_->try{client.accept(result);refresh()}catch(e:Exception){home("Не удалось сохранить подключение")}}.setNegativeButton("Отмена",null).show()}}

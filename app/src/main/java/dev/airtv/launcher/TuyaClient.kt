@@ -24,16 +24,20 @@ internal class TuyaStore(context:Context){
         (ks.getKey(alias,null) as? SecretKey)?.let{return it}
         return KeyGenerator.getInstance("AES","AndroidKeyStore").apply{init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())}.generateKey()
     }
-    fun save(j:JSONObject){
+    private fun saveEncrypted(name:String,j:JSONObject){
         val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key())
         check(c.iv.size==12)
-        check(prefs.edit().putString("session",Base64.encodeToString(c.iv+c.doFinal(j.toString().toByteArray()),Base64.NO_WRAP)).commit())
+        check(prefs.edit().putString(name,Base64.encodeToString(c.iv+c.doFinal(j.toString().toByteArray()),Base64.NO_WRAP)).commit())
     }
-    fun session():JSONObject? { return try{
-        val bytes=Base64.decode(prefs.getString("session",null)?:return null,Base64.DEFAULT)
+    private fun readEncrypted(name:String):JSONObject? { return try{
+        val bytes=Base64.decode(prefs.getString(name,null)?:return null,Base64.DEFAULT)
         val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes.copyOfRange(0,12)))
         JSONObject(String(c.doFinal(bytes.copyOfRange(12,bytes.size)),Charsets.UTF_8))
     }catch(_:Exception){null} }
+    fun save(j:JSONObject)=saveEncrypted("session",j)
+    fun session():JSONObject?=readEncrypted("session")
+    fun rememberCode(code:String)=saveEncrypted("user_code",JSONObject().put("code",code))
+    fun rememberedCode():String?=readEncrypted("user_code")?.optString("code")?.takeIf{it.matches(Regex("[A-Za-z0-9_-]{4,80}"))}
     fun devices():JSONArray=try{JSONArray(prefs.getString("devices","[]"))}catch(_:Exception){JSONArray()}
     fun saveDevices(rows:JSONArray){
         val safe=JSONArray()
@@ -63,27 +67,30 @@ internal class TuyaClient(private val store:TuyaStore){
         val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,SecretKeySpec(key.toByteArray(),"AES"),GCMParameterSpec(128,b.copyOfRange(0,12)))
         return JSONTokener(String(c.doFinal(b.copyOfRange(12,b.size)),Charsets.UTF_8)).nextValue()
     }
-    private fun request(url:String,method:String,headers:Map<String,String> = emptyMap(),body:String?=null):JSONObject{
+    private fun request(url:String,method:String,headers:Map<String,String> = emptyMap(),body:String?=null,stage:String="Облачный запрос"):JSONObject{
         val u=URL(url);val h=u.host.lowercase(java.util.Locale.ROOT)
         require(u.protocol=="https"&&u.userInfo==null&&(u.port==-1||u.port==443)&&listOf("iotbing.com","tuya.com","tuyacn.com","tuyaeu.com","tuyaus.com","tuyain.com").any{h==it||h.endsWith("."+it)})
         val c=u.openConnection() as HttpsURLConnection
-        c.instanceFollowRedirects=false;c.connectTimeout=10000;c.readTimeout=20000;c.requestMethod=method
+        c.instanceFollowRedirects=false;c.connectTimeout=15000;c.readTimeout=60000;c.requestMethod=method
         try{
             for((k,v) in headers)c.setRequestProperty(k,v)
             if(method=="POST"){val b=body?.toByteArray()?:ByteArray(0);c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.setFixedLengthStreamingMode(b.size);c.outputStream.use{it.write(b)}}
             if(c.responseCode !in 200..299)throw Failure("Smart Life: HTTP "+c.responseCode)
             return c.inputStream.use{input->val out=java.io.ByteArrayOutputStream();val b=ByteArray(8192);while(true){val n=input.read(b);if(n<0)break;if(out.size()+n>4*1024*1024)throw Failure("Ответ слишком большой");out.write(b,0,n)};JSONObject(out.toString("UTF-8"))}
-        }finally{c.disconnect()}
+        }catch(e:java.net.SocketTimeoutException){throw Failure(stage+": сервер "+h+" не ответил вовремя")}
+        catch(e:java.net.UnknownHostException){throw Failure(stage+": DNS не разрешил "+h)}
+        catch(e:java.net.ConnectException){throw Failure(stage+": нет соединения с "+h)}
+        finally{c.disconnect()}
     }
     fun qr(code:String):String{
-        val r=request("https://apigw.iotbing.com/v1.0/m/life/home-assistant/qrcode/tokens?clientid="+enc(CLIENT)+"&usercode="+enc(code)+"&schema="+SCHEMA,"POST")
+        val r=request("https://apigw.iotbing.com/v1.0/m/life/home-assistant/qrcode/tokens?clientid="+enc(CLIENT)+"&usercode="+enc(code)+"&schema="+SCHEMA,"POST",stage="Получение QR")
         if(!r.optBoolean("success"))throw Failure("QR: код "+r.optInt("code"))
         val t=r.optJSONObject("result")?.optString("qrcode").orEmpty()
         if(t.isBlank())throw Failure("QR не получен")
         return t
     }
     fun poll(code:String,token:String):JSONObject?{
-        val r=request("https://apigw.iotbing.com/v1.0/m/life/home-assistant/qrcode/tokens/"+enc(token)+"?clientid="+enc(CLIENT)+"&usercode="+enc(code),"GET")
+        val r=request("https://apigw.iotbing.com/v1.0/m/life/home-assistant/qrcode/tokens/"+enc(token)+"?clientid="+enc(CLIENT)+"&usercode="+enc(code),"GET",stage="Подтверждение QR")
         if(!r.optBoolean("success"))return null
         val j=r.getJSONObject("result").put("t",r.optLong("t",System.currentTimeMillis()))
         require(j.optString("access_token").isNotBlank()&&j.optString("refresh_token").isNotBlank()&&j.optString("endpoint").startsWith("https://"))
