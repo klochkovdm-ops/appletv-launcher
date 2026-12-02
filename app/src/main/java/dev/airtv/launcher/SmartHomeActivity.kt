@@ -246,7 +246,7 @@ class SmartHomeActivity:Activity(){
         row(card("← Назад","Управление"){generation++;busy=false;render(d,"Управление устройством")})
         worker.execute{
             try{
-                val result=if(history)VacuumRecords.history(d,spec) else VacuumRecords.map(d,spec,local(d),automaticTransport)
+                val result=if(history)VacuumRecords.history(d,spec,local(d),automaticTransport) else VacuumRecords.map(d,spec,local(d),automaticTransport)
                 runOnUiThread{
                     if(!alive(id,d))return@runOnUiThread
                     busy=false

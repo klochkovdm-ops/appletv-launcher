@@ -40,12 +40,12 @@ internal object VacuumRecords{
     }
     private fun eventRecord(row:JSONObject,r:SmartSpec.Report):Pair<String,Record>?{
         val payload=unpack(row.opt("value"))
-        val args=if(payload is JSONObject)unpack(payload.opt("arguments")?:payload.opt("argument")?:payload.opt("params"))?:payload else payload
+        val args=if(payload is JSONObject)unpack(payload.opt("arguments")?:payload.opt("argument")?:payload.opt("params")?:payload.opt("value"))?:payload else payload
         val fields=linkedMapOf<SmartSpec.Property,Any>()
         if(args is JSONArray){
             val objects=(0 until args.length()).mapNotNull{args.optJSONObject(it)}
             if(objects.size==args.length()){
-                for(obj in objects){val id=obj.optInt("piid",obj.optInt("iid",-1));val p=r.arguments.firstOrNull{it.piid==id}?:continue
+                for(obj in objects){val id=obj.optInt("piid",obj.optInt("iid",obj.optInt("id",-1)));val p=r.arguments.firstOrNull{it.piid==id}?:continue
                     val value=obj.opt("value")?:continue;if(value!=JSONObject.NULL)fields[p]=value}
             }else if(args.length()==r.arguments.size){
                 for((i,p) in r.arguments.withIndex()){val value=args.opt(i)?:continue;if(value!=JSONObject.NULL)fields[p]=value}
@@ -53,34 +53,104 @@ internal object VacuumRecords{
         }else if(args is JSONObject){
             for(p in r.arguments){val v=args.opt(p.name)?:args.opt(p.piid.toString())?:continue;if(v!=JSONObject.NULL)fields[p]=v}
         }
-        if(fields.isEmpty())return null
+        if(fields.isEmpty()||fields.keys.none{it.name in setOf("record-use-time","record-clean-area","clean-use-time","clean-area")})return null
         val start=fields.entries.firstOrNull{it.key.name=="record-start-time"}?.value?.toString()?.toLongOrNull()?:row.optLong("time")
         val detail=fields.entries.filter{(p,v)->p.name !in setOf("record-start-time","record-map-url","clean-current-map","clean-preference","map-encrypt")&&(v is Number||v is Boolean||v is String&&p.choices.isNotEmpty())}.joinToString(" · "){(p,v)->p.title+": "+text(p,v)}
         val hasMap=fields.entries.any{it.key.name=="record-map-url"&&it.value is String&&it.value.toString().isNotBlank()}
         return start.toString() to Record(date(start),detail.ifBlank{"Получен отчет"}+(if(hasMap)" · Есть ссылка на карту (декодер пока недоступен)" else ""))
     }
-    fun history(d:XiaomiQrLogin.Device,spec:SmartSpec.Definition):Result{
-        if(spec.reports.isEmpty())return Result("Для модели "+d.model+" стандартный отчет уборки не найден. Нужен адаптер ее формата.")
-        val found=linkedMapOf<String,Record>();var successful=0;var raw=0;var lastError=""
+    private fun localSummary(d:XiaomiQrLogin.Device,local:VacuumClient?):Record?{
+        if(d.model!="deerma.vacuum.a2404"||local==null)return null
+        return try{
+            val params=JSONArray()
+            for((siid,piid) in listOf(2 to 1,7 to 22,7 to 23))
+                params.put(JSONObject().put("did","$siid-$piid").put("siid",siid).put("piid",piid))
+            val rows=local.genericGet(params)
+            var mode:Int?=null;var minutes:Int?=null;var area:Int?=null
+            for(i in 0 until rows.length()){
+                val row=rows.optJSONObject(i)?:continue
+                if(row.optInt("code",-1)!=0)continue
+                when(row.optInt("siid") to row.optInt("piid")){
+                    2 to 1->mode=row.optInt("value",-1).takeIf{it>=0}
+                    7 to 22->minutes=row.optInt("value",-1).takeIf{it>=0}
+                    7 to 23->area=row.optInt("value",-1).takeIf{it>=0}
+                }
+            }
+            if(minutes==null&&area==null)null else Record(
+                if(mode in setOf(2,5,6,7,14))"Текущая или приостановленная уборка · Wi-Fi" else "Текущие / последние показатели · Wi-Fi",
+                listOfNotNull(minutes?.let{"Продолжительность: $it мин"},area?.let{"Площадь: $it м²"}).joinToString(" · ")+" · Дата уборки не передана")
+        }catch(_:Exception){null}
+    }
+    private fun legacyRecord(row:JSONObject):List<Pair<String,Record>>{
+        val payload=unpack(row.opt("value"))
+        // Only accept named fields. The legacy Viomi array layout is not documented.
+        fun collect(v:Any?,depth:Int=0):List<JSONObject>{
+            if(depth>4)return emptyList()
+            return when(val decoded=unpack(v)){
+                is JSONObject->{
+                    if(listOf("area","cleanArea","clean_area","duration","cleanTime","clean_time","cleanUseTime","clean_use_time").any{decoded.has(it)})listOf(decoded)
+                    else listOf("records","list","data","result","cleanRecord").flatMap{collect(decoded.opt(it),depth+1)}
+                }
+                is JSONArray->(0 until decoded.length().coerceAtMost(100)).flatMap{collect(decoded.opt(it),depth+1)}
+                else->emptyList()
+            }
+        }
+        return collect(payload).mapNotNull{j->
+            fun number(vararg keys:String):Double?=keys.firstNotNullOfOrNull{k->j.opt(k)?.toString()?.toDoubleOrNull()?.takeIf{it.isFinite()&&it>=0}}
+            val begin=number("startTime","start_time","begin","cleanStartTime","clean_start_time","start")?.toLong()
+                ?.let{if(it>4102444800L)it/1000 else it}?:row.optLong("time")
+            if(begin !in 946684800L..4102444800L)return@mapNotNull null
+            val area=number("area","cleanArea","clean_area")
+            val duration=number("duration","cleanTime","clean_time","cleanUseTime","clean_use_time")
+            if(area==null&&duration==null)return@mapNotNull null
+            // Legacy payload units vary. Do not invent conversions without model evidence.
+            val detail=listOfNotNull(area?.let{"Площадь (исходное значение): "+it},duration?.let{"Продолжительность (исходное значение): "+it}).joinToString(" · ")
+            begin.toString() to Record(date(begin),detail)
+        }
+    }
+    fun history(d:XiaomiQrLogin.Device,spec:SmartSpec.Definition,local:VacuumClient?,auto:Boolean):Result{
+        val summary=if(auto)localSummary(d,local) else null
+        val found=linkedMapOf<String,Record>()
+        val diagnostic=mutableListOf<String>()
         val client=XiaomiQrLogin()
-        for(report in spec.reports.take(6)){
-            try{
-                val rows=client.deviceHistory(d.session,"event."+report.siid+"."+report.eiid,"event")
+        var successful=0;var raw=0
+        fun query(key:String,type:String,decode:(JSONObject)->List<Pair<String,Record>>):Boolean{
+            return try{
+                val rows=client.deviceHistory(d.session,key,type)
                 successful++;raw+=rows.length()
+                var decoded=0
                 for(i in 0 until rows.length()){
                     val row=rows.optJSONObject(i)?:continue
-                    val item=eventRecord(row,report)?:continue
-                    found[item.first]=item.second
+                    for(item in decode(row)){found[item.first]=item.second;decoded++}
                 }
-            }catch(e:Exception){lastError=if(e is XiaomiQrLogin.LoginError)e.message.orEmpty() else e.javaClass.simpleName}
+                diagnostic.add("$type $key: "+rows.length()+" / распознано "+decoded)
+                rows.length()>0
+            }catch(e:Exception){
+                val detail=if(e is XiaomiQrLogin.LoginError)e.message.orEmpty() else e.javaClass.simpleName
+                diagnostic.add("$type $key: "+detail);false
+            }
+        }
+        for(report in spec.reports.take(6)){
+            val key=report.siid.toString()+"."+report.eiid
+            val decode:(JSONObject)->List<Pair<String,Record>>={row->listOfNotNull(eventRecord(row,report))}
+            // MIoT event identifiers are siid.eiid, without the event prefix.
+            if(!query(key,"event",decode))query("event."+key,"event",decode)
+        }
+        if(d.model=="viomi.vacuum.v7"){
+            query("cleanRecord","event",::legacyRecord)
+            if(found.isEmpty())query("cleanRecord","prop",::legacyRecord)
         }
         val records=found.entries.sortedByDescending{it.key.toLongOrNull()?:0L}.map{it.value}
-        return Result(when{
-            records.isNotEmpty()->"Отчеты Xiaomi за последние 90 дней · "+records.size
-            successful==0->"Не удалось получить историю · "+lastError
-            raw>0->"Получено отчетов: "+raw+"; формат пока не распознан · "+d.model
-            else->"Облако не вернуло отчеты за последние 90 дней · "+d.model
-        },records)
+        val note=when{
+            records.isNotEmpty()->"История из Xiaomi Home · "+records.size+" записей за 90 дней"
+            raw>0->"Облако вернуло записи ("+raw+"), но формат пока не распознан"
+            successful==0&&diagnostic.isNotEmpty()->"Не удалось получить облачную историю"
+            diagnostic.isEmpty()->"Модель не публикует стандартные события истории"
+            else->"Облако не вернуло историю за последние 90 дней"
+        }+(if(summary!=null)" · локальные показатели доступны" else "")
+        val details=listOfNotNull(summary)+records+listOf(Record("Диагностика · "+d.region.uppercase(Locale.ROOT),
+            diagnostic.joinToString("\n").ifBlank{"Нет поддерживаемых запросов истории"}))
+        return Result(note,details)
     }
     fun map(d:XiaomiQrLogin.Device,spec:SmartSpec.Definition,local:VacuumClient?,auto:Boolean):Result{
         if(d.model=="viomi.vacuum.v7"){

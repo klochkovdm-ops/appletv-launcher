@@ -44,7 +44,7 @@ internal class XiaomiQrLogin{
             (host=="xiaomi.com"||host.endsWith(".xiaomi.com")||host=="mi.com"||host.endsWith(".mi.com")||
             host=="mi-img.com"||host.endsWith(".mi-img.com"))
     }
-    private fun request(url:String,method:String="GET",headers:Map<String,String> = emptyMap(),timeout:Int=15000):Response{
+    private fun request(url:String,method:String="GET",headers:Map<String,String> = emptyMap(),timeout:Int=15000,body:String?=null):Response{
         var next=URL(url)
         repeat(5){
             checkActive()
@@ -59,7 +59,8 @@ internal class XiaomiQrLogin{
                 for((k,v) in cookies.get(next.toURI(),emptyMap()))if(v.isNotEmpty())conn.setRequestProperty(k,v.joinToString("; "))
                 for((k,v) in headers)conn.setRequestProperty(k,v)
                 if(method=="POST"){
-                    conn.doOutput=true;conn.setFixedLengthStreamingMode(0);conn.outputStream.close()
+                    val bytes=body?.toByteArray(Charsets.UTF_8)?:ByteArray(0)
+                    conn.doOutput=true;conn.setFixedLengthStreamingMode(bytes.size);conn.outputStream.use{it.write(bytes)}
                 }
                 val code=conn.responseCode
                 cookies.put(next.toURI(),conn.headerFields.filterKeys{it!=null})
@@ -113,7 +114,7 @@ internal class XiaomiQrLogin{
         parts.add(nonce)
         return b64(hash("SHA-1",parts.joinToString("&").toByteArray(Charsets.UTF_8)))
     }
-    private fun apiResult(region:String,path:String,data:JSONObject):Any{
+    private fun apiResult(region:String,path:String,data:JSONObject,formBody:Boolean=false):Any{
         checkActive()
         val nonceBytes=ByteBuffer.allocate(12).put(ByteArray(8).also{random.nextBytes(it)}).putInt((System.currentTimeMillis()/60000).toInt()).array()
         val key=hash("SHA-256",decode(security)+nonceBytes)
@@ -123,12 +124,12 @@ internal class XiaomiQrLogin{
         for(k in fields.keys.toList())fields[k]=b64(rc4(key,fields.getValue(k).toByteArray(Charsets.UTF_8)))
         fields["signature"]=sign(path,fields,signed)
         fields["ssecurity"]=security;fields["_nonce"]=b64(nonceBytes)
-        val response=request("https://"+(if(region=="cn")"" else "$region.")+"api.io.mi.com/app"+path+"?"+form(fields),"POST",mapOf(
+        val response=request("https://"+(if(region=="cn")"" else "$region.")+"api.io.mi.com/app"+path+(if(formBody)"" else "?"+form(fields)),"POST",mapOf(
             "Content-Type" to "application/x-www-form-urlencoded",
             "x-xiaomi-protocal-flag-cli" to "PROTOCAL-HTTP2",
             "MIOT-ENCRYPT-ALGORITHM" to "ENCRYPT-RC4",
             "Cookie" to "userId=$uid; serviceToken=$serviceToken; yetAnotherServiceToken=$serviceToken; locale=ru_RU; timezone=GMT+03:00; channel=MI_APP_STORE"
-        ))
+        ),body=if(formBody)form(fields) else null)
         if(response.code!=200)throw LoginError("Облако Xiaomi недоступно (HTTP "+response.code+")")
         val raw=response.text().trim()
         val parsed=try{if(raw.startsWith("{")||raw.startsWith("&&&START&&&"))json(raw) else json(String(rc4(key,decode(raw)),Charsets.UTF_8))}catch(_:Exception){throw LoginError("Облако Xiaomi: не удалось разобрать ответ") }
@@ -170,7 +171,7 @@ internal class XiaomiQrLogin{
         val now=System.currentTimeMillis()/1000
         val data=JSONObject().put("did",s.did).put("uid",s.uid).put("key",key).put("type",type)
             .put("time_start",now-90L*86400).put("time_end",now).put("limit",50)
-        val result=apiResult(s.region,"/user/get_user_device_data",data)
+        val result=apiResult(s.region,"/user/get_user_device_data",data,true)
         return result as? org.json.JSONArray ?: (result as? JSONObject)?.optJSONArray("list") ?: throw LoginError("История: неизвестный формат ответа")
     }
     fun genericGet(s:Session,props:org.json.JSONArray):org.json.JSONArray{
