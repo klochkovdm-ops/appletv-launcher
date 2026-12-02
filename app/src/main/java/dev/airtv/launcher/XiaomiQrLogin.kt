@@ -166,13 +166,29 @@ internal class XiaomiQrLogin{
             }
         }finally{c.disconnect()}
     }
-    fun deviceHistory(s:Session,key:String,type:String):org.json.JSONArray{
+    private fun historyRows(result:Any):org.json.JSONArray{
+        if(result is org.json.JSONArray)return result
+        if(result is JSONObject){
+            for(k in listOf("list","data","records","logs","items")){
+                val rows=result.optJSONArray(k)
+                if(rows!=null)return rows
+            }
+        }
+        throw LoginError("История: неизвестный формат ответа")
+    }
+    fun deviceLog(s:Session):org.json.JSONArray{
+        useSession(s)
+        val now=System.currentTimeMillis()/1000
+        val data=JSONObject().put("did",s.did).put("time_start",now-90L*86400).put("time_end",now).put("limit",50)
+        return historyRows(apiResult(s.region,"/v2/user/get_user_device_log",data,true))
+    }
+    fun deviceHistory(s:Session,key:String,type:String,raw:Boolean=false):org.json.JSONArray{
         useSession(s)
         val now=System.currentTimeMillis()/1000
         val data=JSONObject().put("did",s.did).put("uid",s.uid).put("key",key).put("type",type)
             .put("time_start",now-90L*86400).put("time_end",now).put("limit",50)
-        val result=apiResult(s.region,"/user/get_user_device_data",data,true)
-        return result as? org.json.JSONArray ?: (result as? JSONObject)?.optJSONArray("list") ?: throw LoginError("История: неизвестный формат ответа")
+        val path=if(raw)"/v2/user/get_device_data_raw" else "/user/get_user_device_data"
+        return historyRows(apiResult(s.region,path,data,true))
     }
     fun genericGet(s:Session,props:org.json.JSONArray):org.json.JSONArray{
         useSession(s)

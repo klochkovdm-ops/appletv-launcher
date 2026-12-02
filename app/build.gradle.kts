@@ -9,8 +9,8 @@ android {
         applicationId = "dev.airtv.launcher"
         minSdk = 26
         targetSdk = 32
-        versionCode = 36
-        versionName = "0.6.26"
+        versionCode = 37
+        versionName = "0.6.27"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {

@@ -82,7 +82,7 @@ internal object VacuumRecords{
         }catch(_:Exception){null}
     }
     private fun legacyRecord(row:JSONObject):List<Pair<String,Record>>{
-        val payload=unpack(row.opt("value"))
+        val payload=unpack(row.opt("value")?:row.opt("data")?:row.opt("params")?:row)
         // Only accept named fields. The legacy Viomi array layout is not documented.
         fun collect(v:Any?,depth:Int=0):List<JSONObject>{
             if(depth>4)return emptyList()
@@ -114,20 +114,20 @@ internal object VacuumRecords{
         val diagnostic=mutableListOf<String>()
         val client=XiaomiQrLogin()
         var successful=0;var raw=0
-        fun query(key:String,type:String,decode:(JSONObject)->List<Pair<String,Record>>):Boolean{
+        fun query(key:String,type:String,decode:(JSONObject)->List<Pair<String,Record>>,rawApi:Boolean=false):Boolean{
             return try{
-                val rows=client.deviceHistory(d.session,key,type)
+                val rows=client.deviceHistory(d.session,key,type,rawApi)
                 successful++;raw+=rows.length()
                 var decoded=0
                 for(i in 0 until rows.length()){
                     val row=rows.optJSONObject(i)?:continue
                     for(item in decode(row)){found[item.first]=item.second;decoded++}
                 }
-                diagnostic.add("$type $key: "+rows.length()+" / распознано "+decoded)
-                rows.length()>0
+                diagnostic.add((if(rawApi)"raw " else "")+"$type $key: "+rows.length()+" / распознано "+decoded)
+                decoded>0
             }catch(e:Exception){
                 val detail=if(e is XiaomiQrLogin.LoginError)e.message.orEmpty() else e.javaClass.simpleName
-                diagnostic.add("$type $key: "+detail);false
+                diagnostic.add((if(rawApi)"raw " else "")+"$type $key: "+detail);false
             }
         }
         for(report in spec.reports.take(6)){
@@ -139,6 +139,34 @@ internal object VacuumRecords{
         if(d.model=="viomi.vacuum.v7"){
             query("cleanRecord","event",::legacyRecord)
             if(found.isEmpty())query("cleanRecord","prop",::legacyRecord)
+            // The plugin SDK exposes stored reports separately from property/event history.
+            if(found.isEmpty())query("cleanRecord","store",::legacyRecord,true)
+            if(found.isEmpty())query("clean_record","store",::legacyRecord,true)
+            if(found.isEmpty()){
+                try{
+                    val log=client.deviceLog(d.session)
+                    val candidates=linkedSetOf<String>()
+                    var matched=0
+                    for(i in 0 until log.length()){
+                        val row=log.optJSONObject(i)?:continue
+                        val key=row.optString("key",row.optString("name"))
+                        // Only inspect cleaning record keys; never expose raw payloads or credentials.
+                        if(!key.matches(Regex("[A-Za-z0-9_.-]{1,64}")))continue
+                        val normalized=key.lowercase(Locale.ROOT).replace(Regex("[^a-z]"),"")
+                        if(!(normalized.contains("clean")&&(normalized.contains("record")||normalized.contains("history")||normalized.contains("report"))))continue
+                        candidates.add(key)
+                        for(item in legacyRecord(row)){found[item.first]=item.second;matched++}
+                    }
+                    diagnostic.add("Журнал: "+log.length()+" / записей уборки "+matched)
+                    successful++
+                    for(key in candidates.filter{it!="cleanRecord"&&it!="clean_record"}.take(3)){
+                        if(found.isNotEmpty())break
+                        if(!query(key,"store",::legacyRecord,true))query(key,"event",::legacyRecord)
+                    }
+                }catch(e:Exception){
+                    diagnostic.add("Журнал: "+(if(e is XiaomiQrLogin.LoginError)e.message.orEmpty() else e.javaClass.simpleName))
+                }
+            }
         }
         val records=found.entries.sortedByDescending{it.key.toLongOrNull()?:0L}.map{it.value}
         val note=when{
@@ -146,7 +174,7 @@ internal object VacuumRecords{
             raw>0->"Облако вернуло записи ("+raw+"), но формат пока не распознан"
             successful==0&&diagnostic.isNotEmpty()->"Не удалось получить облачную историю"
             diagnostic.isEmpty()->"Модель не публикует стандартные события истории"
-            else->"Облако не вернуло историю за последние 90 дней"
+            else->"Записи уборок не найдены через доступные методы Xiaomi"
         }+(if(summary!=null)" · локальные показатели доступны" else "")
         val details=listOfNotNull(summary)+records+listOf(Record("Диагностика · "+d.region.uppercase(Locale.ROOT),
             diagnostic.joinToString("\n").ifBlank{"Нет поддерживаемых запросов истории"}))
