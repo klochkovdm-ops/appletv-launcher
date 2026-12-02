@@ -132,7 +132,7 @@ internal object VacuumRecords{
         }
         for(report in spec.reports.take(6)){
             val key=report.siid.toString()+"."+report.eiid
-            val decode:(JSONObject)->List<Pair<String,Record>>={row->listOfNotNull(eventRecord(row,report))}
+            val decode: (JSONObject) -> List<Pair<String, Record>> = { row -> listOfNotNull(eventRecord(row, report)) }
             // MIoT event identifiers are siid.eiid, without the event prefix.
             if(!query(key,"event",decode))query("event."+key,"event",decode)
         }
