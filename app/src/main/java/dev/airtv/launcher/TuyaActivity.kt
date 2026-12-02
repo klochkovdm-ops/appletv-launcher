@@ -109,7 +109,8 @@ class TuyaActivity:Activity(){
         val id=++generation;frame("Smart Life","Загрузка устройств…");row(card("← Назад"){home()})
         worker.execute{try{TuyaClient(store).devices();runOnUiThread{if(valid(id))home()}}catch(e:Exception){runOnUiThread{if(valid(id))home(error(e))}}}
     }
-    private val names=mapOf("switch" to "Питание","switch_1" to "Питание","switch_led" to "Подсветка","temp_set" to "Заданная температура","temp_current" to "Текущая температура","temp_set_f" to "Заданная температура, °F","temp_current_f" to "Температура, °F","mode" to "Режим","work_mode" to "Режим","bright_value" to "Яркость","bright_value_v2" to "Яркость","temp_value" to "Температура цвета","temp_value_v2" to "Температура цвета","colour_data" to "Цвет","colour_data_v2" to "Цвет","cur_power" to "Мощность","cur_current" to "Ток","cur_voltage" to "Напряжение","add_ele" to "Энергопотребление","child_lock" to "Блокировка","work_state" to "Состояние")
+    private val names=mapOf("switch" to "Питание","switch_1" to "Питание","switch_led" to "Подсветка","temp_set" to "Заданная температура","temp_current" to "Текущая температура","temp_set_f" to "Заданная температура, °F","temp_current_f" to "Температура, °F","mode" to "Режим","work_mode" to "Режим","bright_value" to "Яркость","bright_value_v2" to "Яркость","temp_value" to "Температура цвета","temp_value_v2" to "Температура цвета","colour_data" to "Цвет","colour_data_v2" to "Цвет","cur_power" to "Мощность","cur_current" to "Ток","cur_voltage" to "Напряжение","add_ele" to "Энергопотребление","child_lock" to "Блокировка от детей","work_state" to "Состояние","eco" to "Экономичный режим","upper_temp" to "Датчик upper_temp","lower_temp" to "Нижний предел","temp_floor" to "Температура пола","floor_temp" to "Температура пола","temp_current_external" to "Внешний датчик","temp_current_internal" to "Внутренний датчик","temp_correction" to "Поправка датчика")
+    private val thermostatPrefs by lazy{getSharedPreferences("tuya_thermostat_display",MODE_PRIVATE)}
     private val enums=mapOf("auto" to "Авто","manual" to "Ручной","heat" to "Нагрев","cool" to "Охлаждение","eco" to "Экономичный","white" to "Белый","colour" to "Цветной","scene" to "Сценарий","music" to "Музыка","on" to "Вкл.","off" to "Выкл.")
     private fun values(j:JSONObject?):JSONObject{
         val x=j?.opt("values")
@@ -132,6 +133,7 @@ class TuyaActivity:Activity(){
         }
     }
     private fun render(d:JSONObject,spec:JSONObject,note:String){
+        if(d.optString("category") in setOf("wk","wkf","qn")){renderThermostat(d,spec,note);return}
         val id=d.getString("id");val online=d.optBoolean("online",false)
         frame(d.optString("name","Устройство"),note.ifBlank{category(d.optString("category"))+" · Облако · "+if(online)"В сети" else "Не в сети"})
         row(card("← Устройства"){home()},card("↻ Обновить"){open(id)},card("Сценарии","ИК-команды"){scenes()})
@@ -146,6 +148,110 @@ class TuyaActivity:Activity(){
         }
         rows(cards)
         if(cards.none{it.isFocusable})content.addView(text("Нет доступных команд. Для ИК-пульта используйте сценарии Smart Life, созданные на телефоне.",16))
+    }
+    // Known BHT-002 behavior: product IAYz2WK1th0cMLmL uses raw half-degrees
+    // for both temp_set and upper_temp, despite incorrect cloud scale metadata.
+    // Reference: home-assistant/core#191140, tuya-device-handlers#738.
+    private fun renderThermostat(d:JSONObject,spec:JSONObject,note:String){
+        val id=d.getString("id")
+        val online=d.optBoolean("online",false)
+        val functions=index(spec.optJSONArray("functions"))
+        val ranges=index(spec.optJSONArray("status"))
+        val states=index(d.optJSONArray("status"))
+        fun raw(code:String)=states[code]?.opt("value")
+        fun number(code:String)=raw(code)?.toString()?.toDoubleOrNull()?.takeIf{it.isFinite()}
+        val product=d.optString("product_id")
+        val targetMeta=values(functions["temp_set"]?:ranges["temp_set"])
+        val upperMeta=values(ranges["upper_temp"]?:functions["upper_temp"])
+        val known=product.equals("IAYz2WK1th0cMLmL",ignoreCase=true)
+        val similar=d.optString("category")=="wk"&&number("temp_set")!=null&&number("upper_temp")!=null&&
+            !states.containsKey("temp_current")&&!states.containsKey("temp_current_f")&&
+            targetMeta.optInt("scale",-1)==1&&targetMeta.optInt("min",-1)==10&&targetMeta.optInt("max",-1)==70&&
+            upperMeta.optInt("scale",-1)==0
+        val confirmed=similar&&thermostatPrefs.getBoolean("half:"+id+":"+product,false)
+        val half=known||confirmed
+        val pending=similar&&!half
+        val targetCode=if(states.containsKey("temp_set")||functions.containsKey("temp_set"))"temp_set" else "temp_set_f"
+        val currentCode=if(half)"upper_temp" else listOf("temp_current","temp_current_f","temp_current_internal","current_temperature").firstOrNull{number(it)!=null}
+        val f=functions[targetCode]
+        val m=values(f?:ranges[targetCode])
+        fun degrees(code:String?,halfUnits:Boolean=false):Double?{
+            if(code==null)return null
+            val n=number(code)?:return null
+            if(halfUnits)return n/2.0
+            val meta=values(ranges[code]?:functions[code])
+            if(!meta.has("scale"))return null
+            return n/10.0.pow(meta.optInt("scale").coerceIn(0,6))
+        }
+        fun fmt(n:Double?,unit:String="°C"):String{
+            if(n==null)return "—"
+            return java.text.DecimalFormat("0.##",java.text.DecimalFormatSymbols(java.util.Locale("ru"))).format(n)+" "+unit
+        }
+        val target=if(pending)null else degrees(targetCode,half)
+        val room=degrees(currentCode,half)
+        val unit=if(targetCode.endsWith("_f"))"°F" else "°C"
+        val roomUnit=if(currentCode?.endsWith("_f")==true)"°F" else "°C"
+        val title=d.optString("name").let{if(it.isBlank()||it.equals("thermostat",true))"Термостат" else it}
+        frame(title,note.ifBlank{"Smart Life · "+if(online)"В сети" else "Не в сети"})
+        row(card("← Устройства"){home()},card("↻ Обновить"){open(id)},card("Питание",if(raw("switch")==true)"Включено" else if(raw("switch")==false)"Выключено" else "Нет данных",online&&functions["switch"]?.optString("type")?.equals("Boolean",true)==true&&raw("switch") is Boolean){send(id,"switch",raw("switch")!=true)})
+        fun metric(label:String,value:String,sub:String):View{
+            return LinearLayout(this).apply{
+                orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(10),dp(10),dp(10),dp(10))
+                background=this@TuyaActivity.background(false)
+                addView(text(label,16).apply{gravity=Gravity.CENTER;setTextColor(c("#B3C9D7"))})
+                addView(text(value,46).apply{gravity=Gravity.CENTER;setTypeface(null,android.graphics.Typeface.BOLD)})
+                addView(text(sub,12).apply{gravity=Gravity.CENTER;setTextColor(c("#B3C9D7"))})
+            }
+        }
+        val metrics=LinearLayout(this)
+        for(v in listOf(metric("Температура помещения",fmt(room,roomUnit),if(room==null)"Датчик не подтвержден" else if(online)"Показание датчика" else "Последнее показание"),
+            metric("Заданная температура",fmt(target,unit),if(pending)"Требуется сверка шкалы" else if(online)"Уставка термостата" else "Последняя уставка"))){
+            metrics.addView(v,LinearLayout.LayoutParams(0,dp(138),1f).apply{setMargins(dp(4),dp(6),dp(4),dp(6))})
+        }
+        content.addView(metrics)
+        val scale=if(half)2.0 else 10.0.pow(m.optInt("scale").coerceIn(0,6))
+        val min=if(half)maxOf(10L,m.optLong("min",10)) else m.optLong("min",0)
+        val max=if(half)minOf(70L,m.optLong("max",70)) else m.optLong("max",0)
+        val step=if(half)1L else m.optLong("step",1).coerceAtLeast(1)
+        val rv=number(targetCode)?.takeIf{it==round(it)}?.toLong()
+        val canSet=online&&!pending&&f?.optString("type")?.equals("Integer",true)==true&&
+            rv!=null&&m.has("min")&&m.has("max")&&(half||m.has("scale"))&&min<max&&rv in min..max
+        fun adjust(delta:Long){
+            val old=rv?:return
+            val next=old+delta
+            if(!canSet||next !in min..max||(next-min)%step!=0L)return
+            send(id,targetCode,next)
+        }
+        row(card("−",if(canSet)fmt(step/scale,unit) else "Недоступно",canSet&&rv!=null&&rv-step>=min){adjust(-step)},
+            card("Установить температуру",if(canSet)fmt(min/scale,unit)+" – "+fmt(max/scale,unit) else "Проверьте шкалу / связь",canSet){
+                val input=EditText(this).apply{inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED;setText((rv!!/scale).toString())}
+                val dialog=AlertDialog.Builder(this).setTitle("Заданная температура").setMessage("Диапазон: "+fmt(min/scale,unit)+" – "+fmt(max/scale,unit)).setView(input).setPositiveButton("Применить",null).setNegativeButton("Отмена",null).create()
+                dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+                    val value=input.text.toString().replace(',','.').toDoubleOrNull()
+                    val n=value?.times(scale)
+                    if(n==null||!n.isFinite()||n<min||n>max||kotlin.math.abs(n-round(n))>0.00001||(round(n).toLong()-min)%step!=0L){input.error="Проверьте диапазон и шаг";return@setOnClickListener}
+                    dialog.dismiss();send(id,targetCode,round(n).toLong())
+                }};dialog.show()
+            },
+            card("+",if(canSet)fmt(step/scale,unit) else "Недоступно",canSet&&rv!=null&&rv+step<=max){adjust(step)})
+        if(pending){
+            row(card("Сверить шкалу BHT-002","Сравните с показаниями Smart Life"){AlertDialog.Builder(this).setTitle("Подтвердите показания")
+                .setMessage("Возможная температура помещения: "+fmt(number("upper_temp")?.div(2))+"\nВозможная уставка: "+fmt(number("temp_set")?.div(2))+"\n\nПодтвердите только если оба значения совпадают с термостатом или Smart Life. До подтверждения изменение температуры отключено.")
+                .setPositiveButton("Оба совпадают"){_,_->thermostatPrefs.edit().putBoolean("half:"+id+":"+product,true).apply();renderThermostat(d,spec,"Шкала подтверждена")}.setNegativeButton("Не совпадают",null).show()})
+        }
+        val settings=listOf("eco","child_lock","mode","work_mode","work_state").filter{states.containsKey(it)||functions.containsKey(it)}
+        if(settings.isNotEmpty()){
+            rows(settings.map{code->
+                val fn=functions[code];val value=raw(code)
+                val editable=online&&fn?.optString("type")?.lowercase() in setOf("boolean","enum")
+                card(names[code]?:code,display(code,value,fn?:ranges[code]),editable){if(fn!=null)edit(id,code,fn,value)}
+            })
+        }
+        row(card("Диагностика","Модель и исходные показания"){AlertDialog.Builder(this).setTitle("Диагностика термостата").setMessage(
+            "Product ID: "+product.ifBlank{"не передан"}+"\nШкала: "+(if(half)"0,5 °C на единицу" else if(pending)"требуется подтверждение" else "по спецификации")+"\n"+
+            listOf("temp_set","temp_current","upper_temp","temp_set_f","temp_current_f","temp_current_internal").filter{states.containsKey(it)}.joinToString("\n"){code->code+": "+raw(code)+"; scale="+values(ranges[code]?:functions[code]).optString("scale","—")}
+        ).setPositiveButton("Закрыть",null).show()},
+        card("Сбросить сверку","Вернуть проверку шкалы",confirmed){thermostatPrefs.edit().remove("half:"+id+":"+product).apply();renderThermostat(d,spec,"Сверка сброшена")})
     }
     private fun edit(id:String,code:String,f:JSONObject,v:Any?){
         val title=names[code]?:code;val meta=values(f)
