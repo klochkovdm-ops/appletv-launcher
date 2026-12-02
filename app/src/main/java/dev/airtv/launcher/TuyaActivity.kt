@@ -1,0 +1,175 @@
+package dev.airtv.launcher
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.os.Bundle
+import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import android.text.InputType
+import org.json.*
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import java.util.concurrent.Executors
+import kotlin.math.pow
+import kotlin.math.round
+
+class TuyaActivity:Activity(){
+    companion object{
+        internal fun category(s:String)=when(s){"wk","wkf","qn"->"Термостат";"cz","pc","kg"->"Розетка / питание";"dj","dd","dc","fwd"->"Освещение";"wnykq","ykq","infrared"->"ИК-пульт";else->"Устройство"}
+    }
+    private val store by lazy{TuyaStore(this)}
+    private val worker=Executors.newSingleThreadExecutor()
+    @Volatile private var generation=0
+    private var busy=false
+    private var current:String?=null
+    private lateinit var content:LinearLayout
+    private lateinit var status:TextView
+    private var loginDialog:AlertDialog?=null
+    private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
+    private fun c(s:String)=Color.parseColor(s)
+    private fun text(s:String,n:Int)=TextView(this).apply{text=s;textSize=n.toFloat();setTextColor(Color.WHITE)}
+    private fun background(f:Boolean)=GradientDrawable().apply{cornerRadius=dp(12).toFloat();setColor(if(f)c("#D4E7F5") else c("#294658"))}
+    private fun card(title:String,sub:String="",enabled:Boolean=true,action:()->Unit):View{
+        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8));isFocusable=enabled;isClickable=enabled;background=background(false)}
+        val a=text(title,17).apply{maxLines=2};val b=text(sub,12).apply{maxLines=3}
+        box.addView(a);if(sub.isNotBlank())box.addView(b)
+        box.setOnFocusChangeListener{_,f->box.background=background(f);a.setTextColor(if(f)c("#142530") else Color.WHITE);b.setTextColor(if(f)c("#142530") else c("#B3C9D7"))}
+        if(enabled)box.setOnClickListener{action()}
+        return box
+    }
+    private fun row(vararg views:View){val l=LinearLayout(this);for(v in views)l.addView(v,LinearLayout.LayoutParams(0,dp(82),1f).apply{setMargins(dp(4),dp(4),dp(4),dp(4))});content.addView(l)}
+    private fun rows(views:List<View>){for(chunk in views.chunked(3)){val p=chunk.toMutableList();while(p.size<3)p.add(View(this));row(*p.toTypedArray())}}
+    private fun frame(title:String,note:String){
+        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(30),dp(20),dp(30),dp(16));setBackgroundColor(c("#142530"))}
+        root.addView(text(title,28));status=text(note,14);root.addView(status)
+        val scroll=ScrollView(this).apply{isFillViewport=true;isFocusable=false};content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(root)
+    }
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);window.decorView.systemUiVisibility=5894
+        val id=intent.getStringExtra("device")
+        if(id!=null&&store.session()!=null)open(id) else home()
+    }
+    private fun valid(id:Int)=id==generation&&!isFinishing&&!isDestroyed
+    private fun error(e:Exception)=if(e is TuyaClient.Failure)e.message.orEmpty() else e.javaClass.simpleName
+    private fun home(note:String=""){
+        generation++;busy=false;current=null
+        val saved=store.devices()
+        frame("Smart Life / Tuya",note.ifBlank{if(store.session()==null)"Подключите аккаунт по QR-коду" else "Облачное подключение · "+saved.length()+" устройств"})
+        row(card("Подключить аккаунт","Код пользователя и QR"){login()},card("Обновить","Список устройств",store.session()!=null){refresh()},card("← Назад","Умный дом"){finish()})
+        rows((0 until saved.length()).mapNotNull{saved.optJSONObject(it)}.map{d->card(d.optString("name"),category(d.optString("category"))){open(d.optString("id"))}})
+        row(card("Сценарии Smart Life","В том числе команды ИК-пульта",store.session()!=null){scenes()},card("Отключить","Удалить сохраненную сессию",store.session()!=null){AlertDialog.Builder(this).setTitle("Отключить Smart Life?").setPositiveButton("Удалить"){_,_->store.clear();home()}.setNegativeButton("Отмена",null).show()})
+    }
+    private fun login(){
+        val input=EditText(this).apply{hint="Код пользователя";isSingleLine=true;inputType=InputType.TYPE_CLASS_TEXT}
+        val dialog=AlertDialog.Builder(this).setTitle("Smart Life: код пользователя").setMessage("На iPhone: Smart Life → Я → Настройки → Учетная запись и безопасность → Код пользователя. Введите его здесь. QR-вход использует совместимый механизм Home Assistant; отдельной регистрации разработчика не требуется.").setView(input).setPositiveButton("Продолжить",null).setNegativeButton("Отмена",null).create()
+        dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val code=input.text.toString().trim();if(!code.matches(Regex("[A-Za-z0-9_-]{4,80}"))){input.error="Проверьте код";return@setOnClickListener};dialog.dismiss();qrLogin(code)
+        }};dialog.show()
+    }
+    private fun qrLogin(code:String){
+        val id=++generation
+        val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(14),dp(10),dp(14),dp(10))}
+        val msg=text("Получаем QR-код…",16);val qr=ImageView(this)
+        layout.addView(msg);layout.addView(qr,LinearLayout.LayoutParams(dp(220),dp(220)))
+        val dialog=AlertDialog.Builder(this).setTitle("Вход в Smart Life").setView(layout).setNegativeButton("Отмена",null).create()
+        loginDialog=dialog;dialog.setOnDismissListener{generation++;loginDialog=null};dialog.show();dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        worker.execute{
+            try{
+                val client=TuyaClient(store);val token=client.qr(code)
+                val matrix=QRCodeWriter().encode("tuyaSmart--qrLogin?token="+token,BarcodeFormat.QR_CODE,420,420)
+                val pixels=IntArray(420*420){i->if(matrix[i%420,i/420])Color.BLACK else Color.WHITE}
+                val bitmap=Bitmap.createBitmap(pixels,420,420,Bitmap.Config.ARGB_8888)
+                runOnUiThread{if(valid(id)&&dialog.isShowing){qr.setImageBitmap(bitmap);msg.text="В Smart Life нажмите + → Сканировать. Подтвердите вход."}}
+                val deadline=android.os.SystemClock.elapsedRealtime()+180000
+                var auth:JSONObject?=null
+                while(android.os.SystemClock.elapsedRealtime()<deadline&&!Thread.currentThread().isInterrupted){
+                    if(generation!=id)break
+                    Thread.sleep(2500);auth=client.poll(code,token);if(auth!=null)break
+                }
+                val result=auth?:throw TuyaClient.Failure("Вход не подтвержден или код истек")
+                runOnUiThread{if(valid(id)&&dialog.isShowing){dialog.dismiss();AlertDialog.Builder(this).setTitle("Сохранить подключение?").setMessage("Облачная сессия хранится на приставке в зашифрованном виде. Удалить ее можно в меню Smart Life.").setPositiveButton("Сохранить"){_,_->try{client.accept(result);refresh()}catch(e:Exception){home("Не удалось сохранить подключение")}}.setNegativeButton("Отмена",null).show()}}
+            }catch(e:Exception){runOnUiThread{if(valid(id)&&dialog.isShowing){dialog.dismiss();home(error(e))}}}
+        }
+    }
+    private fun refresh(){
+        val id=++generation;frame("Smart Life","Загрузка устройств…");row(card("← Назад"){home()})
+        worker.execute{try{TuyaClient(store).devices();runOnUiThread{if(valid(id))home()}}catch(e:Exception){runOnUiThread{if(valid(id))home(error(e))}}}
+    }
+    private val names=mapOf("switch" to "Питание","switch_1" to "Питание","switch_led" to "Подсветка","temp_set" to "Заданная температура","temp_current" to "Текущая температура","temp_set_f" to "Заданная температура, °F","temp_current_f" to "Температура, °F","mode" to "Режим","work_mode" to "Режим","bright_value" to "Яркость","bright_value_v2" to "Яркость","temp_value" to "Температура цвета","temp_value_v2" to "Температура цвета","colour_data" to "Цвет","colour_data_v2" to "Цвет","cur_power" to "Мощность","cur_current" to "Ток","cur_voltage" to "Напряжение","add_ele" to "Энергопотребление","child_lock" to "Блокировка","work_state" to "Состояние")
+    private val enums=mapOf("auto" to "Авто","manual" to "Ручной","heat" to "Нагрев","cool" to "Охлаждение","eco" to "Экономичный","white" to "Белый","colour" to "Цветной","scene" to "Сценарий","music" to "Музыка","on" to "Вкл.","off" to "Выкл.")
+    private fun values(j:JSONObject?):JSONObject{
+        val x=j?.opt("values")
+        return if(x is JSONObject)x else try{JSONObject(x?.toString()?:"{}")}catch(_:Exception){JSONObject()}
+    }
+    private fun index(a:JSONArray?):Map<String,JSONObject> = (0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}.associateBy{it.optString("code")}
+    private fun display(code:String,v:Any?,meta:JSONObject?):String{
+        if(v==null||v==JSONObject.NULL)return "Нет данных"
+        if(v is Boolean)return if(v)"Вкл." else "Выкл."
+        if(v is Number){val scale=values(meta).optInt("scale").coerceIn(0,6);val unit=values(meta).optString("unit");return (v.toDouble()/10.0.pow(scale)).toString().removeSuffix(".0")+(if(unit.isBlank())"" else " "+unit)}
+        return enums[v.toString()]?:v.toString().take(100)
+    }
+    private fun open(device:String,note:String=""){
+        current=device;val id=++generation;busy=true;frame("Smart Life",note.ifBlank{"Получаем состояние и функции…"});row(card("← Назад"){home()})
+        worker.execute{
+            try{
+                val client=TuyaClient(store);val d=client.detail(device);val spec=try{client.spec(device)}catch(_:Exception){JSONObject()}
+                runOnUiThread{if(valid(id)){busy=false;render(d,spec,note)}}
+            }catch(e:Exception){runOnUiThread{if(valid(id)){busy=false;frame("Smart Life",error(e));row(card("← Назад"){home()},card("Повторить"){open(device)})}}}
+        }
+    }
+    private fun render(d:JSONObject,spec:JSONObject,note:String){
+        val id=d.getString("id");val online=d.optBoolean("online",false)
+        frame(d.optString("name","Устройство"),note.ifBlank{category(d.optString("category"))+" · Облако · "+if(online)"В сети" else "Не в сети"})
+        row(card("← Устройства"){home()},card("↻ Обновить"){open(id)},card("Сценарии","ИК-команды"){scenes()})
+        val functions=index(spec.optJSONArray("functions"));val ranges=index(spec.optJSONArray("status"));val states=index(d.optJSONArray("status"))
+        val keys=(functions.keys+states.keys).filter{it.isNotBlank()}.distinct()
+        val cards=keys.map{code->
+            val f=functions[code];val meta=f?:ranges[code];val type=f?.optString("type").orEmpty().lowercase()
+            val supported=code in setOf("switch","switch_1","switch_led","temp_set","temp_set_f","mode","work_mode","bright_value","bright_value_v2","temp_value","temp_value_v2","colour_data_v2")||code.matches(Regex("switch_[2-9]"))
+            val editable=online&&f!=null&&supported&&(type in setOf("boolean","integer","enum")||code=="colour_data_v2"&&type=="json")
+            val value=states[code]?.opt("value")
+            card(names[code]?:code,display(code,value,meta)+(if(editable)" · Изменить" else ""),editable){if(f!=null)edit(id,code,f,value)}
+        }
+        rows(cards)
+        if(cards.none{it.isFocusable})content.addView(text("Нет доступных команд. Для ИК-пульта используйте сценарии Smart Life, созданные на телефоне.",16))
+    }
+    private fun edit(id:String,code:String,f:JSONObject,v:Any?){
+        val title=names[code]?:code;val meta=values(f)
+        when(f.optString("type").lowercase()){
+            "boolean"->AlertDialog.Builder(this).setTitle(title).setItems(arrayOf("Включить","Выключить")){_,n->send(id,code,n==0)}.setNegativeButton("Отмена",null).show()
+            "enum"->{val range=meta.optJSONArray("range")?:return;val a=(0 until range.length()).map{range.optString(it)};if(a.isEmpty())return;AlertDialog.Builder(this).setTitle(title).setItems(a.map{enums[it]?:it}.toTypedArray()){_,n->send(id,code,a[n])}.setNegativeButton("Отмена",null).show()}
+            "integer"->{
+                if(!meta.has("min")||!meta.has("max"))return
+                val min=meta.getLong("min");val max=meta.getLong("max");val step=meta.optLong("step",1).coerceAtLeast(1);val scale=10.0.pow(meta.optInt("scale").coerceIn(0,6))
+                val input=EditText(this).apply{inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED;setText(((v as? Number)?.toDouble()?.div(scale)?:min/scale).toString())}
+                val dialog=AlertDialog.Builder(this).setTitle(title).setMessage("Допустимо: "+min/scale+" – "+max/scale+" "+meta.optString("unit")).setView(input).setPositiveButton("Применить",null).setNegativeButton("Отмена",null).create()
+                dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{val n=input.text.toString().replace(',','.').toDoubleOrNull();val raw=n?.times(scale);if(raw==null||!raw.isFinite()||raw<min||raw>max||kotlin.math.abs(raw-round(raw))>0.00001||(round(raw).toLong()-min)%step!=0L){input.error="Проверьте значение и шаг";return@setOnClickListener};dialog.dismiss();send(id,code,round(raw).toLong())}};dialog.show()
+            }
+            "json"->if(code=="colour_data_v2"){
+                val colors=arrayOf("Красный","Зеленый","Синий","Желтый","Фиолетовый","Голубой")
+                val hue=intArrayOf(0,120,240,60,280,180)
+                val h=meta.optJSONObject("h");val s=meta.optJSONObject("s");val b=meta.optJSONObject("v")
+                if(h==null||s==null||b==null){AlertDialog.Builder(this).setMessage("Формат цветовой команды не подтвержден спецификацией").setPositiveButton("Закрыть",null).show();return}
+                AlertDialog.Builder(this).setTitle(title).setItems(colors){_,n->val angle=hue[n];if(angle in h.optInt("min",0)..h.optInt("max",360))send(id,code,JSONObject().put("h",angle).put("s",s.optInt("max",1000)).put("v",b.optInt("max",1000)).toString())}.setNegativeButton("Отмена",null).show()
+            }
+        }
+    }
+    private fun send(id:String,code:String,value:Any){
+        if(busy)return;busy=true;val gen=++generation;status.text="Отправляем команду…"
+        worker.execute{try{TuyaClient(store).send(id,code,value);runOnUiThread{if(valid(gen))open(id,"Команда принята · проверяем состояние")}}catch(e:Exception){runOnUiThread{if(valid(gen))open(id,"Команда не подтверждена · "+error(e))}}}
+    }
+    private fun scenes(){
+        current=null;val id=++generation;frame("Сценарии Smart Life","Загрузка…");row(card("← Назад"){home()})
+        worker.execute{try{val a=TuyaClient(store).scenes();runOnUiThread{if(valid(id)){
+            frame("Сценарии Smart Life","Для ИК-пульта создайте сценарии «Запуск одним нажатием» на iPhone.")
+            row(card("← Назад"){home()},card("↻ Обновить"){scenes()})
+            rows((0 until a.length()).mapNotNull{a.optJSONObject(it)}.filter{it.optString("scene_id").isNotBlank()}.map{j->card(j.optString("name"),"Запустить"){AlertDialog.Builder(this).setTitle(j.optString("name")).setMessage("Выполнить сценарий?").setPositiveButton("Выполнить"){_,_->val gen=++generation;status.text="Отправляем…";worker.execute{try{TuyaClient(store).trigger(j.getString("homeId"),j.getString("scene_id"));runOnUiThread{if(valid(gen)){status.text="Сценарий принят";scenes()}}}catch(e:Exception){runOnUiThread{if(valid(gen))status.text=error(e)}}}}.setNegativeButton("Отмена",null).show()}})
+        }}}catch(e:Exception){runOnUiThread{if(valid(id))status.text=error(e)}}}
+    }
+    override fun onBackPressed(){if(current!=null)home() else super.onBackPressed()}
+    override fun onDestroy(){generation++;loginDialog?.dismiss();worker.shutdownNow();super.onDestroy()}
+}

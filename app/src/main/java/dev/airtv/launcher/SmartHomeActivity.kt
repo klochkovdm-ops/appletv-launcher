@@ -88,6 +88,12 @@ class SmartHomeActivity:Activity(){
         row(card("＋ Xiaomi Home","Вход по QR · импорт устройств"){connect()},
             card("Регионы",regionLabel()){chooseRegion()},
             card("← Назад","Главный экран"){finish()})
+        row(card("Smart Life / Tuya","Подключение и устройства"){startActivity(Intent(this,TuyaActivity::class.java))})
+        val tuya=TuyaStore(this).devices()
+        if(tuya.length()>0){
+            caption("Устройства Smart Life")
+            rows((0 until tuya.length()).mapNotNull{tuya.optJSONObject(it)}.map{d->card(d.optString("name","Устройство"),"Smart Life · "+TuyaActivity.category(d.optString("category"))){startActivity(Intent(this,TuyaActivity::class.java).putExtra("device",d.optString("id")))}})
+        }
         if(list.isNotEmpty()){
             caption("Устройства Xiaomi Home")
             rows(list.sortedWith(compareBy<XiaomiQrLogin.Device>{if(it.region=="ru")0 else if(it.region=="cn")1 else 2}.thenBy{it.name.lowercase()}).map{d->
@@ -100,6 +106,7 @@ class SmartHomeActivity:Activity(){
             card("Диагностика","Последний импорт"){AlertDialog.Builder(this).setTitle("Диагностика").setMessage(lastReport.ifBlank{"Выполните импорт устройств"}).setPositiveButton("Закрыть",null).show()},
             card("Отключить аккаунт","Удалить импорт и сессию",devices.isNotEmpty()){AlertDialog.Builder(this).setTitle("Удалить подключение?").setMessage("Будут удалены импортированные устройства и облачная сессия. Старое отдельное подключение Deerma X70 не изменится.").setPositiveButton("Удалить"){_,_->store.clear();devices=emptyList();showHome()}.setNegativeButton("Отмена",null).show()})
     }
+    override fun onResume(){super.onResume();if(::root.isInitialized&&current==null&&session==null)showHome()}
     private var lastReport=""
     private fun regionLabel():String=regionFilter?.let{set->if(set.isEmpty())"Не выбрано" else set.map{regions[it]?:it}.joinToString(", ")}?:"Все регионы"
     private fun chooseRegion(){
