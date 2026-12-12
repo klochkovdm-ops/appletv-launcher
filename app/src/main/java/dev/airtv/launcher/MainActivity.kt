@@ -487,7 +487,7 @@ class MainActivity : Activity() {
         bar.addView(label("AirTV  |  Центр управления",24).apply{typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(0,dp(44),1f))
         bar.addView(label(SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date()),23))
         root.addView(bar)
-        val body=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;baselineAligned=false}
+        val body=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setBaselineAligned(false)}
         root.addView(body,LinearLayout.LayoutParams(-1,0,1f))
         val left=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val right=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}

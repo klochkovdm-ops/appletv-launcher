@@ -132,7 +132,7 @@ class SmartHomeActivity:Activity(){
             card("▷ Сценарии","Smart Life",tuya.length()>0||TuyaStore(this).session()!=null){startActivity(Intent(this,TuyaActivity::class.java).putExtra("scenes",true))})
         val grouped=groups.keys.filter{group->visible.any{it.group==group}}
         for(chunk in grouped.chunked(4)){
-            val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;baselineAligned=false}
+            val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setBaselineAligned(false)}
             for(group in chunk){
                 val col=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
                 col.addView(txt(groupIcon(group)+"  "+groups[group].orEmpty(),15,c("#DCEBFA")).apply{typeface=Typeface.DEFAULT_BOLD;maxLines=2},LinearLayout.LayoutParams(-1,dp(36)))
