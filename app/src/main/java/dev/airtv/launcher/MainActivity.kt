@@ -119,9 +119,10 @@ class MainActivity : Activity() {
         val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(36),dp(20),dp(36),dp(36));clipChildren=false;clipToPadding=false}
         val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;clipChildren=false}
         bar.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
-        clock=label("",28,c("#F3F7FC")).apply{typeface=Typeface.create("sans-serif-medium",0);includeFontPadding=false};bar.addView(clock)
-        bar.addView(label("   |   AirTV",18,c("#EAF3FF")).apply{typeface=Typeface.create("sans-serif-medium",0)})
-        settingsButton=pill("☷"){controls()}.apply{contentDescription="Центр управления";textSize=23f}
+        clock=label("",28,c("#F3F7FC")).apply{typeface=Typeface.create("sans-serif-light",0);includeFontPadding=false};bar.addView(clock)
+        bar.addView(View(this).apply{setBackgroundColor(c("#69717A"))},LinearLayout.LayoutParams(dp(1),dp(23)).apply{leftMargin=dp(14);rightMargin=dp(14)})
+        bar.addView(label("AirTV",20,c("#EAF0F5")).apply{typeface=Typeface.create("sans-serif-medium",0)})
+        settingsButton=pill(""){controls()}.apply{contentDescription="Центр управления";val glyph=AirDesign.controlIcon(this@MainActivity);glyph.setBounds(0,0,dp(24),dp(24));setCompoundDrawables(glyph,null,null,null);setPadding(dp(10),0,dp(10),0)}
         bar.addView(settingsButton,LinearLayout.LayoutParams(dp(45),dp(36)).apply{marginStart=dp(14)})
         root.addView(bar,LinearLayout.LayoutParams(-1,dp(48)))
         scroll=ScrollView(this).apply{
@@ -184,44 +185,38 @@ class MainActivity : Activity() {
         private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val icon=FlatAppIcon(this@MainActivity,app.pkg,app.title)
         private val title=displayTitle(app)
-        private val face=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        private val face=Typeface.create("sans-serif",Typeface.NORMAL)
         private var iconSize=0f
         private var iconTop=0f
         private var caption:android.text.StaticLayout?=null
         private val captionPaint=android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply{
             color=Color.WHITE;typeface=face
         }
-        private val arc=Path()
-        private var sheen:Shader?=null
         override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
             super.onSizeChanged(w,h,oldw,oldh)
             if(w<=0||h<=0)return
-            iconSize=minOf(h*.53f,w*.32f)
-            iconTop=h*.085f
+            iconSize=minOf(h*.60f,w*.40f)
+            iconTop=h*.075f
             val available=(w*.90f).toInt().coerceAtLeast(1)
-            captionPaint.textSize=minOf(h*.185f,resources.displayMetrics.scaledDensity*18f)
+            captionPaint.textSize=minOf(h*.175f,resources.displayMetrics.scaledDensity*18f)
             val text=title.replace(Regex("[\\r\\n]+")," ").trim()
             if(captionPaint.measureText(text)>available){
-                captionPaint.textSize=maxOf(h*.145f,captionPaint.textSize*available/captionPaint.measureText(text))
+                captionPaint.textSize=maxOf(h*.135f,captionPaint.textSize*available/captionPaint.measureText(text))
             }
             caption=android.text.StaticLayout.Builder.obtain(text,0,text.length,captionPaint,available)
                 .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER)
-                .setIncludePad(false).setMaxLines(2)
+                .setIncludePad(false).setMaxLines(1)
                 .setEllipsize(android.text.TextUtils.TruncateAt.END).build()
-            arc.reset();arc.moveTo(w*.67f,h.toFloat())
-            arc.cubicTo(w*.80f,h*.88f,w*.92f,h*.73f,w.toFloat(),h*.53f)
-            arc.lineTo(w.toFloat(),h.toFloat());arc.close()
-            sheen=LinearGradient(w*.65f,h*.40f,w.toFloat(),h.toFloat(),intArrayOf(Color.TRANSPARENT,0x263B9FEF,0x504B9FEF),null,Shader.TileMode.CLAMP)
+
         }
         override fun onDraw(canvas:Canvas){
             val w=width.toFloat();val h=height.toFloat()
             if(w<=0f||h<=0f)return
-            p.shader=sheen;p.style=Paint.Style.FILL;canvas.drawPath(arc,p);p.shader=null
             val x=(w-iconSize)/2f
             icon.draw(canvas,x,iconTop,iconSize)
             caption?.let{
                 val save=canvas.save()
-                val top=iconTop+iconSize+h*.075f
+                val top=iconTop+iconSize+h*.045f
                 val y=top+((h-top-h*.06f-it.height)/2f).coerceAtLeast(0f)
                 canvas.translate((w-it.width)/2f,y)
                 it.draw(canvas);canvas.restoreToCount(save)
@@ -236,8 +231,8 @@ class MainActivity : Activity() {
             rect.set(inset.toFloat(),inset.toFloat(),(width-inset).toFloat(),(height-inset).toFloat())
             for(i in 5 downTo 1){
                 paint.strokeWidth=dp(i*2).toFloat()
-                paint.color=Color.argb(5+(5-i)*6,65,180,255)
-                canvas.drawRoundRect(rect,dp(16).toFloat(),dp(16).toFloat(),paint)
+                paint.color=Color.argb(3+(5-i)*5,137,190,228)
+                canvas.drawRoundRect(rect,dp(18).toFloat(),dp(18).toFloat(),paint)
             }
         }
     }
@@ -265,7 +260,7 @@ class MainActivity : Activity() {
         val glow=FocusGlow(inset).apply{alpha=0f;isFocusable=false;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
         box.addView(glow,FrameLayout.LayoutParams(width+2*inset,h+2*inset,Gravity.CENTER))
         val card=FrameLayout(this).apply{
-            background=AirDesign.card(this@MainActivity);clipToOutline=true;elevation=0f
+            background=AirDesign.appCard(this@MainActivity,false);clipToOutline=true;elevation=0f
         }
         card.addView(CardArt(app),FrameLayout.LayoutParams(-1,-1))
         val border=View(this)
@@ -273,12 +268,12 @@ class MainActivity : Activity() {
         box.addView(card,FrameLayout.LayoutParams(width,h,Gravity.CENTER))
         box.contentDescription=app.title
         fun stroke(f:Boolean)=GradientDrawable().apply{
-            cornerRadius=dp(16).toFloat();setColor(Color.TRANSPARENT)
-            setStroke(dp(if(f)2 else 1),if(f)c("#86DFFF") else 0x18FFFFFF)
+            cornerRadius=dp(18).toFloat();setColor(Color.TRANSPARENT)
+            if(f)setStroke(dp(2),c("#E0EDF8"))
         }
         border.background=stroke(false)
         box.setOnFocusChangeListener{_,f->
-            val scale=if(f)1.035f else 1f
+            val scale=if(f)1.025f else 1f
             card.animate().cancel()
             card.animate().scaleX(scale).scaleY(scale).setInterpolator(android.view.animation.DecelerateInterpolator()).setDuration(190).start()
             glow.animate().cancel()
@@ -286,7 +281,7 @@ class MainActivity : Activity() {
             card.elevation=if(f)dp(4).toFloat() else 0f
             box.translationZ=if(f)dp(18).toFloat() else 0f
             border.background=stroke(f)
-            card.background=AirDesign.card(this@MainActivity,f)
+            card.background=AirDesign.appCard(this@MainActivity,f)
             if(f){focusApp(app);scroll.post{revealTile(box)}}
         }
         box.setOnClickListener{if(moving!=null){moving=null;refreshGrid()}else launchTaskApp(app)}
@@ -715,12 +710,12 @@ class MainActivity : Activity() {
         val available=homeApps()
         val cols=4
         val edge=dp(9)
-        val gap=dp(12)
+        val gap=dp(16)
         val width=((scroll.width-2*edge-(cols-1)*gap)/cols).coerceAtLeast(1)
         rowsOnScreen=4
         while(rowsOnScreen>1&&scroll.height/rowsOnScreen<dp(65)+2*edge)rowsOnScreen--
         rowStride=(scroll.height/rowsOnScreen).coerceAtLeast(1)
-        val height=minOf((width*.54f).toInt(),(rowStride-2*edge).coerceAtLeast(1)).coerceAtLeast(1)
+        val height=minOf((width*.57f).toInt(),(rowStride-2*edge).coerceAtLeast(1)).coerceAtLeast(1)
         val remainder=scroll.height-rowsOnScreen*rowStride
         scroll.setPadding(0,remainder.coerceAtLeast(0),0,0)
         firstVisibleRow=firstVisibleRow.coerceIn(0,((available.size+cols-1)/cols-rowsOnScreen).coerceAtLeast(0))
