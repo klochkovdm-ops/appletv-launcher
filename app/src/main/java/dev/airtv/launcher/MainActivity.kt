@@ -121,7 +121,7 @@ class MainActivity : Activity() {
         bar.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
         clock=label("",28,c("#F3F7FC")).apply{typeface=Typeface.create("sans-serif-medium",0);includeFontPadding=false};bar.addView(clock)
         bar.addView(label("   |   AirTV",18,c("#EAF3FF")).apply{typeface=Typeface.create("sans-serif-medium",0)})
-        settingsButton=pill("☷"){controls()}.apply{contentDescription="Центр управления"}
+        settingsButton=pill("☷"){controls()}.apply{contentDescription="Центр управления";textSize=23f}
         bar.addView(settingsButton,LinearLayout.LayoutParams(dp(45),dp(36)).apply{marginStart=dp(14)})
         root.addView(bar,LinearLayout.LayoutParams(-1,dp(48)))
         scroll=ScrollView(this).apply{
@@ -174,7 +174,7 @@ class MainActivity : Activity() {
             t.contains("lampan")->"Lampan TV"
             t.contains("rutube")->"RUTUBE"
             app.pkg=="com.android.vending"->"Google Play"
-            t.contains("torserve")->"TorServe Matrix"
+            t.contains("torserve") || t.contains("torrserve")->"TorrServe Matrix"
             t.contains("галере") || t.contains("gallery")->"Галерея"
             t.contains("медиапроигрыватель")->"Медиаплеер"
             else->app.title
@@ -182,47 +182,50 @@ class MainActivity : Activity() {
     }
     private inner class CardArt(private val app:App):View(this@MainActivity){
         private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        private val icon:Drawable?=try{if(app.pkg==vacuumTileId)getDrawable(R.drawable.smart_home_icon) else packageManager.getApplicationIcon(app.pkg).mutate()}catch(_:Exception){null}
+        private val icon=FlatAppIcon(this@MainActivity,app.pkg,app.title)
         private val title=displayTitle(app)
+        private val face=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        private var iconSize=0f
+        private var iconTop=0f
+        private var caption:android.text.StaticLayout?=null
+        private val captionPaint=android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply{
+            color=Color.WHITE;typeface=face
+        }
+        private val arc=Path()
+        private var sheen:Shader?=null
+        override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
+            super.onSizeChanged(w,h,oldw,oldh)
+            if(w<=0||h<=0)return
+            iconSize=minOf(h*.53f,w*.32f)
+            iconTop=h*.085f
+            val available=(w*.90f).toInt().coerceAtLeast(1)
+            captionPaint.textSize=minOf(h*.185f,resources.displayMetrics.scaledDensity*18f)
+            val text=title.replace(Regex("[\\r\\n]+")," ").trim()
+            if(captionPaint.measureText(text)>available){
+                captionPaint.textSize=maxOf(h*.145f,captionPaint.textSize*available/captionPaint.measureText(text))
+            }
+            caption=android.text.StaticLayout.Builder.obtain(text,0,text.length,captionPaint,available)
+                .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER)
+                .setIncludePad(false).setMaxLines(2)
+                .setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+            arc.reset();arc.moveTo(w*.67f,h.toFloat())
+            arc.cubicTo(w*.80f,h*.88f,w*.92f,h*.73f,w.toFloat(),h*.53f)
+            arc.lineTo(w.toFloat(),h.toFloat());arc.close()
+            sheen=LinearGradient(w*.65f,h*.40f,w.toFloat(),h.toFloat(),intArrayOf(Color.TRANSPARENT,0x263B9FEF,0x504B9FEF),null,Shader.TileMode.CLAMP)
+        }
         override fun onDraw(canvas:Canvas){
             val w=width.toFloat();val h=height.toFloat()
             if(w<=0f||h<=0f)return
-            val youtube=app.title.lowercase(Locale.ROOT).contains("youtube")
-            val lampa=app.title.equals("lampa",true)
-            val compact=title.length>15
-            val size=if(youtube) h*.25f else h*.23f
-            p.typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-            p.color=Color.WHITE
-            p.textSize=if(compact)h*.19f else h*.22f
-            val gap=h*.10f
-            val mark=if(youtube) size*1.43f else if(lampa) size*1.1f else h*.36f
-            val limit=w*.86f-mark-gap
-            if(p.measureText(title)>limit&&limit>0) p.textSize*=limit/p.measureText(title)
-            val tw=p.measureText(title)
-            val x=(w-mark-gap-tw)/2f
-            val cy=h/2f
-            if(youtube){
-                p.color=c("#FF0033")
-                canvas.drawRoundRect(RectF(x,cy-size*.48f,x+mark,cy+size*.48f),size*.22f,size*.22f,p)
-                p.color=Color.WHITE
-                val path=Path().apply{moveTo(x+mark*.40f,cy-size*.24f);lineTo(x+mark*.40f,cy+size*.24f);lineTo(x+mark*.72f,cy);close()}
-                canvas.drawPath(path,p)
-            }else if(lampa){
-                p.color=Color.WHITE;p.style=Paint.Style.STROKE;p.strokeWidth=size*.075f
-                canvas.drawCircle(x+mark*.5f,cy,mark*.45f,p)
-                canvas.drawCircle(x+mark*.5f,cy,mark*.31f,p)
-                canvas.drawCircle(x+mark*.5f,cy,mark*.16f,p)
-                p.style=Paint.Style.FILL
-            }else{
-                val d=icon
-                if(d!=null){
-                    val left=x.toInt();val top=(cy-mark/2f).toInt()
-                    d.setBounds(left,top,(x+mark).toInt(),(cy+mark/2f).toInt())
-                    d.draw(canvas)
-                }
+            p.shader=sheen;p.style=Paint.Style.FILL;canvas.drawPath(arc,p);p.shader=null
+            val x=(w-iconSize)/2f
+            icon.draw(canvas,x,iconTop,iconSize)
+            caption?.let{
+                val save=canvas.save()
+                val top=iconTop+iconSize+h*.075f
+                val y=top+((h-top-h*.06f-it.height)/2f).coerceAtLeast(0f)
+                canvas.translate((w-it.width)/2f,y)
+                it.draw(canvas);canvas.restoreToCount(save)
             }
-            p.color=Color.WHITE
-            canvas.drawText(title,x+mark+gap,cy-(p.ascent()+p.descent())/2f,p)
         }
     }
     // A soft halo drawn behind the focused banner, without blur filters or bitmaps.
@@ -258,7 +261,6 @@ class MainActivity : Activity() {
         val box=FrameLayout(this).apply{
             id=View.generateViewId();isFocusable=true;isClickable=true;clipChildren=false;clipToPadding=false
         }
-        val (a,b)=palette(app)
         val inset=dp(8)
         val glow=FocusGlow(inset).apply{alpha=0f;isFocusable=false;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
         box.addView(glow,FrameLayout.LayoutParams(width+2*inset,h+2*inset,Gravity.CENTER))
@@ -718,7 +720,7 @@ class MainActivity : Activity() {
         rowsOnScreen=4
         while(rowsOnScreen>1&&scroll.height/rowsOnScreen<dp(65)+2*edge)rowsOnScreen--
         rowStride=(scroll.height/rowsOnScreen).coerceAtLeast(1)
-        val height=minOf((width*.46f).toInt(),(rowStride-2*edge).coerceAtLeast(1)).coerceAtLeast(1)
+        val height=minOf((width*.54f).toInt(),(rowStride-2*edge).coerceAtLeast(1)).coerceAtLeast(1)
         val remainder=scroll.height-rowsOnScreen*rowStride
         scroll.setPadding(0,remainder.coerceAtLeast(0),0,0)
         firstVisibleRow=firstVisibleRow.coerceIn(0,((available.size+cols-1)/cols-rowsOnScreen).coerceAtLeast(0))
