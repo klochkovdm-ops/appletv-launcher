@@ -507,10 +507,11 @@ class MainActivity : Activity() {
     }
     private fun controls(){
         fun setting(icon:String,name:String,detail:String,action:String)=PanelAction(icon,name,detail){openSettings(Intent(action))}
-        showPanel("Быстрые настройки",SimpleDateFormat("d MMMM  •  HH:mm",Locale("ru","RU")).format(Date()),listOf(
+        showPanel("Центр управления",SimpleDateFormat("d MMMM  •  HH:mm",Locale("ru","RU")).format(Date()),listOf(
             setting("◉","Wi-Fi",networkStatus(),android.provider.Settings.ACTION_WIFI_SETTINGS),
             setting("ᛒ","Bluetooth","Устройства",android.provider.Settings.ACTION_BLUETOOTH_SETTINGS),
             setting("♪","Звук","Аудиовыход",android.provider.Settings.ACTION_SOUND_SETTINGS),
+            PanelAction("♫","Lampan TV","Колонки AirPlay · громкость"){LampanControlDialog(this){controls()}.show()},
             setting("▣","Экран","Изображение",android.provider.Settings.ACTION_DISPLAY_SETTINGS),
             PanelAction("⚙","Настройки","Системные"){openSettings(Intent(android.provider.Settings.ACTION_SETTINGS))},
             PanelAction("⏻","Питание","Системное меню"){if(!HomeKeyService.showPowerDialog())Toast.makeText(this,"Используйте кнопку питания пульта",Toast.LENGTH_SHORT).show()},
