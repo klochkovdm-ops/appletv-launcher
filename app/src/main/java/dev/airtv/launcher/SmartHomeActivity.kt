@@ -34,7 +34,10 @@ class SmartHomeActivity:Activity(){
     private var page="main"
     private var homeFilter="all"
     private var accountPage=false
-    private data class HomeTile(val title:String,val sub:String,val group:String,val open:()->Unit)
+    private data class HomeTile(val key:String,val title:String,val sub:String,val group:String,val open:()->Unit)
+    private val dashboard by lazy{HomeDashboard(this)}
+    private var favoriteOnly=false
+    private var roomFilter:String?=null
     private val groups=linkedMapOf("clean" to "Уборка","climate" to "Климат","light" to "Освещение","power" to "Питание","remote" to "Пульты и сценарии","other" to "Другие устройства")
     private lateinit var root:LinearLayout
     private lateinit var header:TextView
@@ -44,14 +47,14 @@ class SmartHomeActivity:Activity(){
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun c(s:String)=Color.parseColor(s)
     private fun txt(s:String,size:Int,color:Int=Color.WHITE)=TextView(this).apply{text=s;textSize=size.toFloat();setTextColor(color);gravity=Gravity.CENTER_VERTICAL}
-    private fun bg(f:Boolean)=GradientDrawable().apply{cornerRadius=dp(16).toFloat();setColor(if(f)c("#DAEFF8") else c("#253D4D"));setStroke(dp(if(f)2 else 1),if(f)Color.WHITE else c("#3A5262"))}
+    private fun bg(f:Boolean)=AirDesign.card(this,f)
     private fun card(title:String,sub:String="",enabled:Boolean=true,click:()->Unit):View{
         val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(13),dp(8),dp(13),dp(8));id=View.generateViewId();isFocusable=enabled;isClickable=enabled;isEnabled=enabled;background=bg(false);alpha=if(enabled)1f else .45f}
         val label=txt(title,17).apply{typeface=Typeface.DEFAULT_BOLD;maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END}
         box.addView(label)
         val detail=txt(sub,12,c("#BCCDD9")).apply{maxLines=3;ellipsize=android.text.TextUtils.TruncateAt.END}
         if(sub.isNotBlank())box.addView(detail)
-        box.setOnFocusChangeListener{_,f->box.background=bg(f);label.setTextColor(if(f)c("#142530") else Color.WHITE);detail.setTextColor(if(f)c("#385165") else c("#BCCDD9"))}
+        box.setOnFocusChangeListener{_,f->box.background=bg(f);label.setTextColor(Color.WHITE);detail.setTextColor(c("#BCCDD9"))}
         if(enabled)box.setOnClickListener{click()}
         return box
     }
@@ -69,7 +72,7 @@ class SmartHomeActivity:Activity(){
     }
     private fun caption(s:String){content.addView(txt(s,17,c("#C6E3F0")).apply{typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(-1,dp(40)).apply{topMargin=dp(6)})}
     private fun frame(title:String,message:String){
-        root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(30),dp(20),dp(30),dp(16));setBackgroundColor(c("#142530"))}
+        root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(30),dp(20),dp(30),dp(16));background=AirDesign.wallpaper()}
         header=txt(title,28).apply{typeface=Typeface.DEFAULT_BOLD}
         root.addView(header,LinearLayout.LayoutParams(-1,dp(44)))
         status=txt(message,14,c("#B3C9D7")).apply{maxLines=3}
@@ -83,6 +86,7 @@ class SmartHomeActivity:Activity(){
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         devices=store.load()
         regionFilter=regionPrefs.getStringSet("regions",null)?.toSet()
+        favoriteOnly=intent.getBooleanExtra("favorites",false)
         showHome()
         if(intent.getBooleanExtra("configure",false))showAccounts()
     }
@@ -108,31 +112,61 @@ class SmartHomeActivity:Activity(){
         val tiles=mutableListOf<HomeTile>()
         for(d in list){
             val kind=when{d.model.contains(".vacuum.")->"Робот-пылесос";d.model.contains(".airpurifier.")->"Очиститель воздуха";else->"Xiaomi Home"}
-            tiles.add(HomeTile(d.name,kind+" · "+(regions[d.region]?:d.region),xGroup(d.model)){open(d)})
+            tiles.add(HomeTile("x:"+d.region+":"+d.session.did,d.name,kind+" · "+(regions[d.region]?:d.region),xGroup(d.model)){open(d)})
         }
         val tuya=TuyaStore(this).devices()
         for(n in 0 until tuya.length()){
             val d=tuya.optJSONObject(n)?:continue
             val cat=d.optString("category");val name=d.optString("name","Устройство").let{if(it.equals("thermostat",true))"Термостат" else it}
-            tiles.add(HomeTile(name,TuyaActivity.category(cat)+" · Smart Life",tGroup(cat)){startActivity(Intent(this,TuyaActivity::class.java).putExtra("device",d.optString("id")).putExtra("from_home",true))})
+            tiles.add(HomeTile("t:"+d.optString("id"),name,TuyaActivity.category(cat)+" · Smart Life",tGroup(cat)){startActivity(Intent(this,TuyaActivity::class.java).putExtra("device",d.optString("id")).putExtra("from_home",true))})
         }
         if(devices.none{it.model=="deerma.vacuum.a2404"} && VacuumConfig(this).host.isNotBlank() && (regionFilter==null||"ru" in regionFilter.orEmpty())){
-            tiles.add(HomeTile("Deerma X70","Робот-пылесос · локальное подключение","clean"){startActivity(Intent(this,VacuumActivity::class.java))})
+            tiles.add(HomeTile("legacy:x70","Deerma X70","Робот-пылесос · локальное подключение","clean"){startActivity(Intent(this,VacuumActivity::class.java))})
         }
         if(homeFilter!="all"&&tiles.none{it.group==homeFilter})homeFilter="all"
-        frame("Умный дом",message.ifBlank{if(tiles.isEmpty())"Подключите устройства в настройках" else "${tiles.size} устройств · "+(if(homeFilter=="all")"Все категории" else groups[homeFilter].orEmpty())})
-        row(card("Все устройства",if(homeFilter=="all")"Все категории" else groups[homeFilter].orEmpty()){chooseGroup(tiles)},
-            card("Регионы",regionLabel()){chooseRegion()},card("Настройки дома","Аккаунты и подключения"){showAccounts()})
-        for((group,title) in groups){
-            if(homeFilter!="all"&&homeFilter!=group)continue
-            val items=tiles.filter{it.group==group}.sortedBy{it.title.lowercase()}
-            if(items.isEmpty())continue
-            caption(title)
-            rows(items.map{tile->card(tile.title,tile.sub,click=tile.open)})
+        val visible=tiles.filter{(!favoriteOnly||dashboard.favorite(it.key))&&(roomFilter==null||dashboard.room(it.key)==roomFilter)&&(homeFilter=="all"||it.group==homeFilter)}
+        val subtitle=if(tiles.isEmpty())"Подключите устройства в настройках" else "${visible.size} из ${tiles.size} устройств"+(if(favoriteOnly)" · Избранное" else "")+(roomFilter?.let{" · "+it}?:"")
+        frame("Умный дом",message.ifBlank{subtitle})
+        row(card(if(favoriteOnly)"♥ Избранное" else "♡ Избранное",if(favoriteOnly)"Показать все устройства" else "Частые устройства"){favoriteOnly=!favoriteOnly;showHome()},
+            card("⌂ Комнаты",roomFilter?:"Все помещения"){chooseRoom(tiles)},
+            card("▷ Сценарии","Smart Life",tuya.length()>0||TuyaStore(this).session()!=null){startActivity(Intent(this,TuyaActivity::class.java).putExtra("scenes",true))})
+        val grouped=groups.keys.filter{group->visible.any{it.group==group}}
+        for(chunk in grouped.chunked(4)){
+            val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;baselineAligned=false}
+            for(group in chunk){
+                val col=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+                col.addView(txt(groupIcon(group)+"  "+groups[group].orEmpty(),15,c("#DCEBFA")).apply{typeface=Typeface.DEFAULT_BOLD;maxLines=2},LinearLayout.LayoutParams(-1,dp(36)))
+                for(tile in visible.filter{it.group==group}.sortedBy{it.title.lowercase()}){
+                    val cached=dashboard.summary(tile.key)
+                    val detail=listOfNotNull(dashboard.room(tile.key).takeIf{it.isNotBlank()},cached?.let{"Последнее: "+it}?:tile.sub).joinToString(" · ")
+                    val item=card((if(dashboard.favorite(tile.key))"♥ " else "")+tile.title,detail,click=tile.open)
+                    item.setOnLongClickListener{tileOptions(tile);true}
+                    col.addView(item,LinearLayout.LayoutParams(-1,dp(98)).apply{bottomMargin=dp(9)})
+                }
+                line.addView(col,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(4),0,dp(4),0)})
+            }
+            repeat(4-chunk.size){line.addView(View(this),LinearLayout.LayoutParams(0,1,1f))}
+            content.addView(line)
         }
-        if(tuya.length()>0&&(homeFilter=="all"||homeFilter=="remote")){caption("Сценарии");row(card("Smart Life","Запуск сохраненных сценариев"){startActivity(Intent(this,TuyaActivity::class.java).putExtra("scenes",true))})}
+        if(visible.isEmpty())caption(if(favoriteOnly)"Нет избранных. Удерживайте OK на карточке устройства." else "В выбранных разделах нет устройств")
         if(tiles.isEmpty())row(card("Подключить устройства","Xiaomi Home / Smart Life"){showAccounts()})
+        row(card("Категории",if(homeFilter=="all")"Все" else groups[homeFilter].orEmpty()){chooseGroup(tiles)},card("Регионы",regionLabel()){chooseRegion()},card("⚙ Настройки дома","Аккаунты и подключения"){showAccounts()})
         row(card("← Главный экран","AirTV"){finish()})
+    }
+    private fun groupIcon(group:String)=when(group){"clean"->"◉";"climate"->"♨";"light"->"☼";"power"->"⏻";"remote"->"▷";else->"◇"}
+    private fun chooseRoom(tiles:List<HomeTile>){
+        val rooms=tiles.map{dashboard.room(it.key)}.filter{it.isNotBlank()}.distinct().sorted()
+        val labels=listOf("Все помещения")+rooms
+        AlertDialog.Builder(this).setTitle("Комнаты").setItems(labels.toTypedArray()){_,n->roomFilter=if(n==0)null else rooms[n-1];showHome()}.setNegativeButton("Закрыть",null).show()
+    }
+    private fun tileOptions(tile:HomeTile){
+        AlertDialog.Builder(this).setTitle(tile.title).setItems(arrayOf(if(dashboard.favorite(tile.key))"Убрать из избранного" else "В избранное","Назначить комнату")){_,n->
+            if(n==0){dashboard.setFavorite(tile.key,!dashboard.favorite(tile.key));showHome()}
+            else{
+                val input=EditText(this).apply{setText(dashboard.room(tile.key));hint="Например, Гостиная";isSingleLine=true;filters=arrayOf(android.text.InputFilter.LengthFilter(40))}
+                AlertDialog.Builder(this).setTitle("Комната").setView(input).setPositiveButton("Сохранить"){_,_->dashboard.setRoom(tile.key,input.text.toString().trim());showHome()}.setNeutralButton("Без комнаты"){_,_->dashboard.setRoom(tile.key,"");showHome()}.setNegativeButton("Отмена",null).show()
+            }
+        }.setNegativeButton("Закрыть",null).show()
     }
     private fun chooseGroup(tiles:List<HomeTile>){
         val keys=listOf("all")+groups.keys.filter{k->tiles.any{it.group==k}}
@@ -252,12 +286,18 @@ class SmartHomeActivity:Activity(){
                     try{localResult=readValues(d,spec,"LAN");mode="LAN"}catch(_:Exception){}
                 }
                 result=localResult?:readValues(d,spec,"Cloud")
-                runOnUiThread{if(alive(id,d)){definition=spec;values=result;transport=mode;busy=false;render(d,if(mode=="LAN")"Подключено по Wi-Fi" else "Подключено через облако")}}
+                runOnUiThread{if(alive(id,d)){definition=spec;values=result;transport=mode;busy=false;rememberSummary(d);render(d,if(mode=="LAN")"Подключено по Wi-Fi" else "Подключено через облако")}}
             }catch(e:Exception){
                 val detail=if(e is XiaomiQrLogin.LoginError)e.message.orEmpty() else if(e is VacuumClient.ExchangeError)e.message.orEmpty() else e.message?.takeIf{it in listOf("Для модели нет публичной MIoT-спецификации","Спецификация не соответствует устройству","Устройство не вернуло доступных свойств")}?:e.javaClass.simpleName
                 runOnUiThread{if(alive(id,d)){definition=spec;values=emptyMap();transport="";busy=false;render(d,"Не удалось получить состояние · "+detail)}}
             }
         }
+    }
+    private fun rememberSummary(d:XiaomiQrLogin.Device){
+        val spec=definition?:return
+        val names=if(d.model.contains(".vacuum."))listOf("status","battery-level") else if(d.model.contains(".airpurifier."))listOf("on","pm2.5-density") else listOf("on","temperature","status")
+        val summary=names.mapNotNull{name->spec.properties.firstOrNull{it.name==name&&values.containsKey(it.siid to it.piid)}?.let{p->(if(name=="pm2.5-density")"PM2.5 " else "")+format(p,values[p.siid to p.piid])}}.joinToString(" · ")
+        if(summary.isNotBlank())dashboard.setSummary("x:"+d.region+":"+d.session.did,summary)
     }
     private fun format(p:SmartSpec.Property,v:Any?):String{
         if(v==null)return "Нет данных"
@@ -417,7 +457,7 @@ class SmartHomeActivity:Activity(){
                 }
                 acknowledged=true
                 val fresh=readValues(d,spec,mode)
-                runOnUiThread{if(alive(id,d)){values=fresh;transport=mode;busy=false;render(d,"Команда подтверждена · "+(if(mode=="LAN")"Wi-Fi" else "облако Xiaomi"))}}
+                runOnUiThread{if(alive(id,d)){values=fresh;transport=mode;busy=false;rememberSummary(d);render(d,"Команда подтверждена · "+(if(mode=="LAN")"Wi-Fi" else "облако Xiaomi"))}}
             }catch(e:Exception){
                 val detail=if(e is XiaomiQrLogin.LoginError||e is VacuumClient.ExchangeError)e.message.orEmpty() else e.javaClass.simpleName
                 runOnUiThread{if(alive(id,d)){busy=false;transport="";values=emptyMap();render(d,(if(acknowledged)"Команда принята, статус не получен" else "Команда не подтверждена")+" · "+detail)}}

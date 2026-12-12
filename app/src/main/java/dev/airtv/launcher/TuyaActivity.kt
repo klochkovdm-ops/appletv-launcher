@@ -35,20 +35,20 @@ class TuyaActivity:Activity(){
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     private fun c(s:String)=Color.parseColor(s)
     private fun text(s:String,n:Int)=TextView(this).apply{text=s;textSize=n.toFloat();setTextColor(Color.WHITE)}
-    private fun background(f:Boolean)=GradientDrawable().apply{cornerRadius=dp(16).toFloat();setColor(if(f)c("#DAEFF8") else c("#253D4D"));setStroke(dp(if(f)2 else 1),if(f)Color.WHITE else c("#3A5262"))}
+    private fun background(f:Boolean)=AirDesign.card(this,f)
     private fun card(title:String,sub:String="",enabled:Boolean=true,action:()->Unit):View{
         val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8));isFocusable=enabled;isClickable=enabled;background=background(false)}
         val a=text(title,17).apply{maxLines=2};val b=text(sub,12).apply{maxLines=3}
         box.addView(a);if(sub.isNotBlank())box.addView(b)
-        box.setOnFocusChangeListener{_,f->box.background=background(f);a.setTextColor(if(f)c("#142530") else Color.WHITE);b.setTextColor(if(f)c("#142530") else c("#B3C9D7"))}
+        box.setOnFocusChangeListener{_,f->box.background=background(f);a.setTextColor(Color.WHITE);b.setTextColor(c("#B3C9D7"))}
         if(enabled)box.setOnClickListener{action()}
         return box
     }
     private fun row(vararg views:View){val l=LinearLayout(this);for(v in views)l.addView(v,LinearLayout.LayoutParams(0,dp(82),1f).apply{setMargins(dp(4),dp(4),dp(4),dp(4))});content.addView(l)}
     private fun rows(views:List<View>){for(chunk in views.chunked(3)){val p=chunk.toMutableList();while(p.size<3)p.add(View(this));row(*p.toTypedArray())}}
     private fun frame(title:String,note:String){
-        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(30),dp(20),dp(30),dp(16));setBackgroundColor(c("#142530"))}
-        root.addView(text(title,28));status=text(note,14);root.addView(status)
+        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(30),dp(20),dp(30),dp(16));background=AirDesign.wallpaper()}
+        root.addView(text(title,28).apply{typeface=android.graphics.Typeface.DEFAULT_BOLD});status=text(note,14);root.addView(status)
         val scroll=ScrollView(this).apply{isFillViewport=true;isFocusable=false};content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(root)
     }
@@ -139,6 +139,9 @@ class TuyaActivity:Activity(){
         lastDevice=d;lastSpec=spec
         if(d.optString("category") in setOf("wk","wkf","qn")){renderThermostat(d,spec,note);return}
         val id=d.getString("id");val online=d.optBoolean("online",false)
+        val snapshot=index(d.optJSONArray("status"))
+        val power=listOf("switch_led","switch","switch_1").firstNotNullOfOrNull{snapshot[it]?.opt("value") as? Boolean}
+        HomeDashboard(this).setSummary("t:"+id,if(!online)"Не в сети" else if(power==null)"В сети" else if(power)"Включено" else "Выключено")
         frame(d.optString("name","Устройство"),note.ifBlank{category(d.optString("category"))+" · Облако · "+if(online)"В сети" else "Не в сети"})
         val remote=d.optString("category") in setOf("wnykq","ykq","infrared")
         row(card("← Устройства"){backToDevices()},card("↻ Обновить"){open(id)},if(remote)card("Сценарии","ИК-команды"){scenes()} else card(if(advanced)"Основное" else "Настройки","Дополнительные параметры"){advanced=!advanced;render(d,spec,"")})
@@ -198,6 +201,7 @@ class TuyaActivity:Activity(){
         val room=degrees(currentCode,half)
         val unit=if(targetCode.endsWith("_f"))"°F" else "°C"
         val roomUnit=if(currentCode?.endsWith("_f")==true)"°F" else "°C"
+        HomeDashboard(this).setSummary("t:"+id,if(!online)"Не в сети" else listOfNotNull(room?.let{fmt(it,roomUnit)},target?.let{"Цель "+fmt(it,unit)}).joinToString(" · ").ifBlank{"В сети"})
         val title=d.optString("name").let{if(it.isBlank()||it.equals("thermostat",true))"Термостат" else it}
         frame(title,note.ifBlank{"Smart Life · "+if(online)"В сети" else "Не в сети"})
         row(card("← Устройства"){backToDevices()},card("↻ Обновить"){open(id)},card("Питание",if(raw("switch")==true)"Включено" else if(raw("switch")==false)"Выключено" else "Нет данных",online&&functions["switch"]?.optString("type")?.equals("Boolean",true)==true&&raw("switch") is Boolean){send(id,"switch",raw("switch")!=true)})

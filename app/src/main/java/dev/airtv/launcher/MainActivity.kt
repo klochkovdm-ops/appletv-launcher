@@ -101,41 +101,14 @@ class MainActivity : Activity() {
     // Static, staggered circular pattern inspired by the original Google TV promo background.
     // No image allocation or animation; geometry is derived from display size.
     private inner class Ambient: View(this@MainActivity){
-        private val base=Paint(Paint.ANTI_ALIAS_FLAG)
-        private val circle=Paint(Paint.ANTI_ALIAS_FLAG)
-        private var diameter=1f
-        override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
-            super.onSizeChanged(w,h,oldw,oldh)
-            if(w<=0 || h<=0)return
-            diameter=w*.108f
-            base.shader=LinearGradient(0f,0f,w.toFloat(),h.toFloat(),intArrayOf(c("#111A25"),c("#192735"),c("#182A3B")),null,Shader.TileMode.CLAMP)
-            circle.shader=LinearGradient(0f,0f,w.toFloat(),h*.75f,intArrayOf(c("#202A34"),c("#293847"),c("#344657")),null,Shader.TileMode.CLAMP)
-        }
-        override fun onDraw(canvas:Canvas){
-            val w=width.toFloat();val h=height.toFloat()
-            if(w<=0f || h<=0f)return
-            canvas.drawRect(0f,0f,w,h,base)
-            val r=diameter*.49f
-            val stepX=diameter*1.83f
-            val stepY=diameter*.55f
-            var row=0
-            var y=-diameter*.13f
-            while(y<h+r){
-                var x=if(row%2==0) -diameter*.04f else stepX*.5f-diameter*.04f
-                while(x<w+r){
-                    canvas.drawCircle(x,y,r,circle)
-                    x+=stepX
-                }
-                row++;y+=stepY
-            }
-        }
+        init{background=AirDesign.wallpaper()}
     }
     private fun pill(text:String, action:()->Unit)=label(text,15).apply{
         id=View.generateViewId();gravity=Gravity.CENTER;setPadding(dp(8),0,dp(8),0);isFocusable=true;isClickable=true
         typeface=Typeface.create("sans-serif-medium",0)
-        fun style(f:Boolean)=GradientDrawable().apply{cornerRadius=dp(22).toFloat();setColor(if(f)c("#D6E9FF") else c("#30465D"));if(f)setStroke(dp(2),c("#F0F7FF"))}
+        fun style(f:Boolean)=AirDesign.card(this@MainActivity,f,12)
         background=style(false)
-        setOnFocusChangeListener{_,f->background=style(f);setTextColor(if(f)c("#18334D") else c("#ECF4FF"))}
+        setOnFocusChangeListener{_,f->background=style(f);setTextColor(c("#ECF4FF"))}
         setOnClickListener{action()}
     }
     override fun onCreate(savedInstanceState:Bundle?){
@@ -148,7 +121,7 @@ class MainActivity : Activity() {
         bar.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
         clock=label("",28,c("#F3F7FC")).apply{typeface=Typeface.create("sans-serif-medium",0);includeFontPadding=false};bar.addView(clock)
         bar.addView(label("   |   AirTV",18,c("#EAF3FF")).apply{typeface=Typeface.create("sans-serif-medium",0)})
-        settingsButton=pill("⚙"){controls()}.apply{contentDescription="Быстрые настройки"}
+        settingsButton=pill("☷"){controls()}.apply{contentDescription="Центр управления"}
         bar.addView(settingsButton,LinearLayout.LayoutParams(dp(45),dp(36)).apply{marginStart=dp(14)})
         root.addView(bar,LinearLayout.LayoutParams(-1,dp(48)))
         scroll=ScrollView(this).apply{
@@ -260,8 +233,8 @@ class MainActivity : Activity() {
             rect.set(inset.toFloat(),inset.toFloat(),(width-inset).toFloat(),(height-inset).toFloat())
             for(i in 5 downTo 1){
                 paint.strokeWidth=dp(i*2).toFloat()
-                paint.color=Color.argb(5+(5-i)*6,170,210,255)
-                canvas.drawRoundRect(rect,dp(8).toFloat(),dp(8).toFloat(),paint)
+                paint.color=Color.argb(5+(5-i)*6,65,180,255)
+                canvas.drawRoundRect(rect,dp(16).toFloat(),dp(16).toFloat(),paint)
             }
         }
     }
@@ -290,22 +263,20 @@ class MainActivity : Activity() {
         val glow=FocusGlow(inset).apply{alpha=0f;isFocusable=false;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
         box.addView(glow,FrameLayout.LayoutParams(width+2*inset,h+2*inset,Gravity.CENTER))
         val card=FrameLayout(this).apply{
-            background=bg(a,b,8);clipToOutline=true;elevation=0f
+            background=AirDesign.card(this@MainActivity);clipToOutline=true;elevation=0f
         }
-        if(app.banner!=null){
-            card.addView(ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setImageDrawable(app.banner)},FrameLayout.LayoutParams(-1,-1))
-        }else card.addView(CardArt(app),FrameLayout.LayoutParams(-1,-1))
+        card.addView(CardArt(app),FrameLayout.LayoutParams(-1,-1))
         val border=View(this)
         card.addView(border,FrameLayout.LayoutParams(-1,-1))
         box.addView(card,FrameLayout.LayoutParams(width,h,Gravity.CENTER))
         box.contentDescription=app.title
         fun stroke(f:Boolean)=GradientDrawable().apply{
-            cornerRadius=dp(8).toFloat();setColor(Color.TRANSPARENT)
-            setStroke(dp(if(f)2 else 1),if(f)c("#E9F1FF") else 0x18FFFFFF)
+            cornerRadius=dp(16).toFloat();setColor(Color.TRANSPARENT)
+            setStroke(dp(if(f)2 else 1),if(f)c("#86DFFF") else 0x18FFFFFF)
         }
         border.background=stroke(false)
         box.setOnFocusChangeListener{_,f->
-            val scale=if(f)1.06f else 1f
+            val scale=if(f)1.035f else 1f
             card.animate().cancel()
             card.animate().scaleX(scale).scaleY(scale).setInterpolator(android.view.animation.DecelerateInterpolator()).setDuration(190).start()
             glow.animate().cancel()
@@ -313,6 +284,7 @@ class MainActivity : Activity() {
             card.elevation=if(f)dp(4).toFloat() else 0f
             box.translationZ=if(f)dp(18).toFloat() else 0f
             border.background=stroke(f)
+            card.background=AirDesign.card(this@MainActivity,f)
             if(f){focusApp(app);scroll.post{revealTile(box)}}
         }
         box.setOnClickListener{if(moving!=null){moving=null;refreshGrid()}else launchTaskApp(app)}
@@ -326,7 +298,7 @@ class MainActivity : Activity() {
         box.setOnKeyListener{_,key,event->
             if(moving==app.pkg && event.action==KeyEvent.ACTION_DOWN && key in listOf(KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN)){
                 val list=homeApps().map{it.pkg}.toMutableList();val old=list.indexOf(app.pkg)
-                val delta=when(key){KeyEvent.KEYCODE_DPAD_LEFT->-1;KeyEvent.KEYCODE_DPAD_RIGHT->1;KeyEvent.KEYCODE_DPAD_UP->-5;else->5}
+                val delta=when(key){KeyEvent.KEYCODE_DPAD_LEFT->-1;KeyEvent.KEYCODE_DPAD_RIGHT->1;KeyEvent.KEYCODE_DPAD_UP->-4;else->4}
                 if(old>=0){list.removeAt(old);list.add((old+delta).coerceIn(0,list.size),app.pkg);prefs.edit().putString("order",list.joinToString("|")).apply();refreshGrid()};true
             }else false
         }
@@ -436,7 +408,7 @@ class MainActivity : Activity() {
         val panel=LinearLayout(this).apply{
             orientation=LinearLayout.VERTICAL
             setPadding(dp(20),dp(20),dp(20),dp(16))
-            background=bg(c("#20242B"),c("#171B22"),18)
+            background=AirDesign.wallpaper()
         }
         panel.addView(label(title,22).apply{typeface=Typeface.create("sans-serif-medium",0)},LinearLayout.LayoutParams(-1,dp(34)))
         panel.addView(label(subtitle,12,c("#C4CBD5")),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(14)})
@@ -459,16 +431,13 @@ class MainActivity : Activity() {
                 }else v.addView(symbol,LinearLayout.LayoutParams(-1,dp(28)))
                 v.addView(name,LinearLayout.LayoutParams(-1,-2))
                 if(a.detail.isNotBlank())v.addView(sub,LinearLayout.LayoutParams(-1,-2))
-                fun style(f:Boolean)=GradientDrawable().apply{
-                    cornerRadius=dp(14).toFloat();setColor(if(f)c("#E4E9F2") else c("#343941"))
-                    if(f)setStroke(dp(2),Color.WHITE)
-                }
+                fun style(f:Boolean)=AirDesign.card(this@MainActivity,f)
                 v.background=style(false)
                 v.setOnFocusChangeListener{_,f->
                     v.background=style(f)
-                    name.setTextColor(if(f)c("#20242B") else Color.WHITE)
-                    symbol.setTextColor(if(f)c("#284E7E") else c("#C7DBF7"))
-                    sub.setTextColor(if(f)c("#3F4855") else c("#C4CBD5"))
+                    name.setTextColor(Color.WHITE)
+                    symbol.setTextColor(c("#C7DBF7"))
+                    sub.setTextColor(c("#C4CBD5"))
                 }
                 v.setOnClickListener{dialog.dismiss();a.action()}
                 row.addView(v,LinearLayout.LayoutParams(0,dp(if(wide)126 else 94),1f).apply{setMargins(dp(4),0,dp(4),dp(8))})
@@ -506,27 +475,109 @@ class MainActivity : Activity() {
         views.firstOrNull()?.requestFocus()
     }
     private fun controls(){
-        fun setting(icon:String,name:String,detail:String,action:String)=PanelAction(icon,name,detail){openSettings(Intent(action))}
-        showPanel("Центр управления",SimpleDateFormat("d MMMM  •  HH:mm",Locale("ru","RU")).format(Date()),listOf(
-            setting("◉","Wi-Fi",networkStatus(),android.provider.Settings.ACTION_WIFI_SETTINGS),
-            setting("ᛒ","Bluetooth","Устройства",android.provider.Settings.ACTION_BLUETOOTH_SETTINGS),
-            setting("♪","Звук","Аудиовыход",android.provider.Settings.ACTION_SOUND_SETTINGS),
-            PanelAction("♫","Lampan TV","Колонки AirPlay · громкость"){LampanControlDialog(this){controls()}.show()},
-            setting("▣","Экран","Изображение",android.provider.Settings.ACTION_DISPLAY_SETTINGS),
-            PanelAction("⚙","Настройки","Системные"){openSettings(Intent(android.provider.Settings.ACTION_SETTINGS))},
-            PanelAction("⏻","Питание","Системное меню"){if(!HomeKeyService.showPowerDialog())Toast.makeText(this,"Используйте кнопку питания пульта",Toast.LENGTH_SHORT).show()},
+        if(isFinishing||isDestroyed)return
+        quickPanel?.dismiss()
+        val dialog=android.app.Dialog(this)
+        quickPanel=dialog
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val root=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(18),dp(24),dp(18));background=AirDesign.wallpaper()
+        }
+        val bar=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+        bar.addView(label("AirTV  |  Центр управления",24).apply{typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(0,dp(44),1f))
+        bar.addView(label(SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date()),23))
+        root.addView(bar)
+        val body=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;baselineAligned=false}
+        root.addView(body,LinearLayout.LayoutParams(-1,0,1f))
+        val left=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val right=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        body.addView(left,LinearLayout.LayoutParams(0,-1,42f).apply{marginEnd=dp(10)})
+        body.addView(right,LinearLayout.LayoutParams(0,-1,58f))
+        fun tile(title:String,sub:String,icon:String="",action:()->Unit):Pair<View,TextView>{
+            val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(5),dp(12),dp(5));isFocusable=true;isClickable=true;id=View.generateViewId();background=AirDesign.card(this@MainActivity)}
+            val name=label((if(icon.isBlank())"" else icon+"  ")+title,17).apply{typeface=Typeface.DEFAULT_BOLD;maxLines=2}
+            val info=label(sub,12,c("#BED2E9")).apply{maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END}
+            box.addView(name);box.addView(info)
+            box.setOnFocusChangeListener{_,f->box.background=AirDesign.card(this,f)}
+            box.setOnClickListener{dialog.dismiss();action()}
+            return box to info
+        }
+        fun link(title:String,sub:String,icon:String,action:String)=tile(title,sub,icon){openSettings(Intent(action))}.first
+        fun pair(a:View,b:View){
+            val row=LinearLayout(this)
+            for(v in listOf(a,b))row.addView(v,LinearLayout.LayoutParams(0,-1,1f).apply{setMargins(dp(4),dp(4),dp(4),dp(4))})
+            left.addView(row,LinearLayout.LayoutParams(-1,0,1f))
+        }
+        val wifi=link("Wi-Fi",networkStatus(),"◉",android.provider.Settings.ACTION_WIFI_SETTINGS)
+        val bt=link("Bluetooth","Устройства","ᛒ",android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
+        val vpn=link("VPN","Подключения","◇",android.provider.Settings.ACTION_VPN_SETTINGS)
+        val sound=link("Звук","Аудиовыход","♪",android.provider.Settings.ACTION_SOUND_SETTINGS)
+        val screen=link("Экран","Изображение","▣",android.provider.Settings.ACTION_DISPLAY_SETTINGS)
+        val power=tile("Питание","Системное меню","⏻"){if(!HomeKeyService.showPowerDialog())Toast.makeText(this,"Используйте кнопку питания пульта",Toast.LENGTH_SHORT).show()}.first
+        pair(wifi,bt);pair(vpn,sound);pair(screen,power)
+        fun heading(s:String){right.addView(label(s,15,c("#DCE9FB")).apply{typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(-1,dp(26)))}
+        fun line(items:List<View>,weight:Float=1f){
+            val row=LinearLayout(this)
+            for(v in items)row.addView(v,LinearLayout.LayoutParams(0,-1,1f).apply{setMargins(dp(4),dp(4),dp(4),dp(4))})
+            right.addView(row,LinearLayout.LayoutParams(-1,0,weight))
+        }
+        heading("Аудио · AirPlay")
+        val lamp=tile("Lampan TV","Проверяем подключение…","♫"){LampanControlDialog(this){controls()}.show()}
+        line(listOf(lamp.first),1.2f)
+        heading("Недавние приложения")
+        val history=taskHistory.recent()
+        val recent=apps().filter{history.containsKey(it.pkg)}.sortedByDescending{history[it.pkg]?:0L}.take(3)
+        val recentViews=recent.map{app->tile(displayTitle(app),"Открыть"){launchTaskApp(app)}.first}.toMutableList()
+        recentViews.add(tile("Все","Диспетчер задач","▦"){taskManager()}.first)
+        line(recentViews)
+        heading("Умный дом")
+        line(listOf(tile("Устройства","Все категории","⌂"){startActivity(Intent(this,SmartHomeActivity::class.java))}.first,
+            tile("Избранное","Быстрый доступ","♡"){startActivity(Intent(this,SmartHomeActivity::class.java).putExtra("favorites",true))}.first,
+            tile("Сценарии","Smart Life","▷"){startActivity(Intent(this,TuyaActivity::class.java).putExtra("scenes",true))}.first))
+        heading("Настройки")
+        line(listOf(tile("AirTV","Пульт · обновление","⚙"){launcherSettings()}.first,
+            tile("Android","Системные настройки"){openSettings(Intent(android.provider.Settings.ACTION_SETTINGS))}.first))
+        dialog.setContentView(root)
+        dialog.setOnDismissListener{if(quickPanel===dialog)quickPanel=null}
+        dialog.setOnKeyListener{_,_,event->if(remoteBindings.isTaskKey(event)){if(event.action==KeyEvent.ACTION_UP&&!event.isCanceled){dialog.dismiss();taskManager()};true}else false}
+        dialog.show()
+        dialog.window?.apply{
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setLayout((resources.displayMetrics.widthPixels*.96f).toInt(),(resources.displayMetrics.heightPixels*.94f).toInt())
+            setGravity(Gravity.CENTER);setDimAmount(.5f)
+            decorView.systemUiVisibility=5894
+        }
+        wifi.requestFocus()
+        Thread{
+            val b=runCatching{contentResolver.call(android.net.Uri.parse("content://com.egron.lampan.tv.control"),"state",null,null)}.getOrNull()
+            runOnUiThread{
+                if(dialog.isShowing&&!isDestroyed){
+                    lamp.second.text=when{
+                        b==null||b.getInt("version")!=1->"Открыть настройки AirPlay"
+                        b.getBoolean("busy")->"Подключение / восстановление…"
+                        b.getBoolean("active")->b.getStringArrayList("receivers").orEmpty().joinToString(", ").ifBlank{"AirPlay"}+" · "+b.getInt("volume")+"%"
+                        else->"Трансляция выключена"
+                    }
+                }
+            }
+        }.start()
+    }
+    private fun launcherSettings(){
+        showPanel("Настройки AirTV","Управление лаунчером",listOf(
             PanelAction("⌘","Пульт",serviceStatus()){remoteSettings()},
-            PanelAction("▦","Диспетчер задач","Недавние приложения"){taskManager()},
-            PanelAction("◫","Приложения","Показать скрытые"){prefs.edit().remove("hidden").apply();refreshGrid()},
-            PanelAction("⌂","Лаунчер","Основной экран"){chooseHome()},
-            PanelAction("↻","Обновить AirTV","Проверить новую версию"){updater.check(true)},
-            PanelAction("×","Закрыть"){}
-        ))
+            PanelAction("⌂","Основной экран","Выбор лаунчера"){chooseHome()},
+            PanelAction("◫","Скрытые приложения","Восстановить все"){
+                AlertDialog.Builder(this).setTitle("Показать все скрытые приложения?").setPositiveButton("Показать"){_,_->prefs.edit().remove("hidden").apply();refreshGrid();launcherSettings()}.setNegativeButton("Отмена"){_,_->launcherSettings()}.show()
+            },
+            PanelAction("↻","Обновление","Проверить версию"){updater.check(true)},
+            PanelAction("ⓘ","Сведения","Разрешения AirTV"){appInfo()},
+            PanelAction("←","Назад","Центр управления"){controls()}
+        ),{controls()})
     }
     private fun remoteSettings(){
         val actions=mutableListOf(
             PanelAction("+","Добавить кнопку","Нажмите на пульте"){captureRemoteKey()},
-            PanelAction("▦","Кнопка квадратиков","Привязать диспетчер"){captureTaskKey()},
+            PanelAction("▦","Кнопка диспетчера задач","Назначить кнопку"){captureTaskKey()},
             PanelAction("⚙","Служба пульта",serviceStatus()){openSettings(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))},
             PanelAction("ⓘ","Разрешения","Сведения об AirTV"){appInfo()},
             PanelAction("↺","Сброс","Все назначения"){
@@ -537,8 +588,8 @@ class MainActivity : Activity() {
         for((index,key) in remoteBindings.keys().withIndex()){
             actions.add(PanelAction("▣",remoteBindings.name(key,index+1),remoteAppName(remoteBindings.get(key,false))+" / "+remoteAppName(remoteBindings.get(key,true))){editRemoteKey(key)})
         }
-        actions.add(PanelAction("←","Назад"){controls()})
-        showPanel("Настройка пульта",if(HomeKeyService.isActive())"Служба подключена • работает в других приложениях" else "Служба не подключена • проверка только в AirTV",actions,{controls()})
+        actions.add(PanelAction("←","Назад"){launcherSettings()})
+        showPanel("Настройка пульта",if(HomeKeyService.isActive())"Служба подключена • работает в других приложениях" else "Служба не подключена • проверка только в AirTV",actions,{launcherSettings()})
     }
     private fun captureTaskKey(){
         val dialog=AlertDialog.Builder(this).setTitle("Кнопка диспетчера задач")
@@ -660,38 +711,37 @@ class MainActivity : Activity() {
         grid.removeAllViews()
         tiles.clear()
         val available=homeApps()
-        // Reserve four full row slots, including the focus halo on both sides.
-        // The fifth row is never partially displayed at a settled D-pad position.
-        val edge=dp(10)
-        val minColumnGap=dp(12)
-        val maxWidth=((scroll.width-2*edge-4*minColumnGap)/5).coerceAtLeast(1)
-        val maxHeight=(maxWidth*9/16).coerceAtLeast(1)
+        val cols=4
+        val edge=dp(9)
+        val gap=dp(12)
+        val width=((scroll.width-2*edge-(cols-1)*gap)/cols).coerceAtLeast(1)
         rowsOnScreen=4
-        // On very short windows prefer readable cards instead of forcing four rows.
-        while(rowsOnScreen>1 && scroll.height/rowsOnScreen < dp(56)+2*edge) rowsOnScreen--
+        while(rowsOnScreen>1&&scroll.height/rowsOnScreen<dp(65)+2*edge)rowsOnScreen--
         rowStride=(scroll.height/rowsOnScreen).coerceAtLeast(1)
-        val height=minOf(maxHeight,(rowStride-2*edge).coerceAtLeast(1))
-        val width=minOf(maxWidth,(height*16/9).coerceAtLeast(1))
-        // Spread columns across the available width, maintaining equal edge insets.
-        val free=(scroll.width-2*edge-5*width).coerceAtLeast(0)
+        val height=minOf((width*.46f).toInt(),(rowStride-2*edge).coerceAtLeast(1)).coerceAtLeast(1)
         val remainder=scroll.height-rowsOnScreen*rowStride
         scroll.setPadding(0,remainder.coerceAtLeast(0),0,0)
-        firstVisibleRow=firstVisibleRow.coerceIn(0,((available.size+4)/5-rowsOnScreen).coerceAtLeast(0))
+        firstVisibleRow=firstVisibleRow.coerceIn(0,((available.size+cols-1)/cols-rowsOnScreen).coerceAtLeast(0))
         var first:View?=null
         var restore:View?=null
-        for(start in available.indices step 5){
+        for(start in available.indices step cols){
             val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.START or Gravity.CENTER_VERTICAL;clipChildren=false;clipToPadding=false}
-            for((column,app) in available.subList(start,minOf(start+5,available.size)).withIndex()){
+            for((column,app) in available.subList(start,minOf(start+cols,available.size)).withIndex()){
                 val view=tile(app,width,height)
                 tiles.add(view)
-                row.addView(view,LinearLayout.LayoutParams(width,height).apply{leftMargin=if(column==0)edge else (free*column/4)-(free*(column-1)/4)})
+                row.addView(view,LinearLayout.LayoutParams(width,height).apply{leftMargin=if(column==0)edge else gap})
                 if(first==null)first=view
                 if(app.pkg==selected)restore=view
             }
             grid.addView(row,LinearLayout.LayoutParams(-1,rowStride))
         }
-        for((i,v) in tiles.withIndex()){v.nextFocusUpId=if(i<5) settingsButton.id else tiles[i-5].id;v.nextFocusDownId=if((i/5+1)*5<tiles.size) tiles[minOf(i+5,tiles.lastIndex)].id else v.id;v.nextFocusLeftId=if(i%5>0)tiles[i-1].id else v.id;v.nextFocusRightId=if(i%5<4)tiles.getOrNull(i+1)?.id?:v.id else v.id}
-        settingsButton.nextFocusDownId=tiles.getOrNull(4)?.id?:tiles.lastOrNull()?.id?:settingsButton.id
+        for((n,v) in tiles.withIndex()){
+            v.nextFocusUpId=if(n<cols)settingsButton.id else tiles[n-cols].id
+            v.nextFocusDownId=if((n/cols+1)*cols<tiles.size)tiles[minOf(n+cols,tiles.lastIndex)].id else v.id
+            v.nextFocusLeftId=if(n%cols>0)tiles[n-1].id else v.id
+            v.nextFocusRightId=if(n%cols<cols-1)tiles.getOrNull(n+1)?.id?:v.id else v.id
+        }
+        settingsButton.nextFocusDownId=tiles.getOrNull(cols-1)?.id?:tiles.lastOrNull()?.id?:settingsButton.id
         settingsButton.nextFocusLeftId=settingsButton.id;settingsButton.nextFocusRightId=settingsButton.id
         val target=restore?:first?:settingsButton
         target.requestFocus()

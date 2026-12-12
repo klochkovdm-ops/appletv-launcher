@@ -69,7 +69,7 @@ internal class LampanControlDialog(private val activity:Activity,private val bac
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val panel=LinearLayout(activity).apply{
             orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(16),dp(20),dp(18))
-            background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(color("#172A43"),color("#0A1424"))).apply{cornerRadius=dp(20).toFloat()}
+            background=AirDesign.wallpaper()
         }
         panel.addView(text("Lampan TV",26).apply{typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(-1,dp(40)))
         state=text("Проверяем подключение…",16)

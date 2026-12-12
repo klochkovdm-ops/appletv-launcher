@@ -29,14 +29,11 @@ class VacuumActivity:Activity(){
     private fun text(s:String,size:Int,color:Int=Color.WHITE)=TextView(this).apply{
         text=s;textSize=size.toFloat();setTextColor(color);gravity=Gravity.CENTER_VERTICAL
     }
-    private fun style(focus:Boolean)=GradientDrawable().apply{
-        cornerRadius=dp(14).toFloat();setColor(if(focus)c("#D6E8F4") else c("#304555"))
-        if(focus)setStroke(dp(2),Color.WHITE)
-    }
+    private fun style(focus:Boolean)=AirDesign.card(this,focus)
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(36),dp(24),dp(36),dp(24));setBackgroundColor(c("#142530"))}
+        val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(36),dp(24),dp(36),dp(24));background=AirDesign.wallpaper()}
         val head=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
         head.addView(ImageView(this).apply{setImageResource(R.drawable.vacuum_icon)},LinearLayout.LayoutParams(dp(54),dp(54)))
         head.addView(text("Deerma X70",28).apply{typeface=Typeface.DEFAULT_BOLD},LinearLayout.LayoutParams(0,dp(56),1f).apply{marginStart=dp(16)})
@@ -53,7 +50,7 @@ class VacuumActivity:Activity(){
             val label=text(title,18).apply{typeface=Typeface.DEFAULT_BOLD}
             val sub=text(subtitle,12,c("#BCCDD9"))
             v.addView(label);v.addView(sub);v.background=style(false)
-            v.setOnFocusChangeListener{_,f->v.background=style(f);label.setTextColor(if(f)c("#162A38") else Color.WHITE);sub.setTextColor(if(f)c("#374C60") else c("#BCCDD9"))}
+            v.setOnFocusChangeListener{_,f->v.background=style(f);label.setTextColor(Color.WHITE);sub.setTextColor(c("#BCCDD9"))}
             v.setOnClickListener{action()}
             return v
         }
