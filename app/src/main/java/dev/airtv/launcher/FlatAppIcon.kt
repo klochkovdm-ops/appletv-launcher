@@ -87,11 +87,6 @@ internal class FlatAppIcon(context:Context,private val pkg:String,title:String){
                     poly(canvas,blue,41f,41f,41f,65f,63f,53f)
                     line(canvas,blue,6f,40f,20f,50f,29f,60f,20f)
                 }
-                name=="lampa"->{
-                    badge(canvas,c("#202832"));stroke(Color.WHITE,5f)
-                    for(radius in listOf(34f,23f,12f))canvas.drawCircle(50f,50f,radius,p)
-                    p.style=Paint.Style.FILL
-                }
                 name.contains("rutube")->{
                     badge(canvas,c("#242A34"))
                     mark(canvas,"R",60f);circle(canvas,76f,22f,6f,c("#FF3B4E"))

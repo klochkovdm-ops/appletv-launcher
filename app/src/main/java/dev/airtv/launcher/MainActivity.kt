@@ -171,7 +171,7 @@ class MainActivity : Activity() {
         val t=app.title.lowercase(Locale.ROOT)
         return when {
             t.contains("youtube")->"YouTube"
-            t=="lampa"->"LAMPA"
+            t=="lampa"->"Lampa"
             t.contains("lampan")->"Lampan TV"
             t.contains("rutube")->"RUTUBE"
             app.pkg=="com.android.vending"->"Google Play"
