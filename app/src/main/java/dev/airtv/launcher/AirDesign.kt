@@ -53,7 +53,7 @@ internal object AirDesign{
             if(w<=0||h<=0)return
             base=LinearGradient(0f,0f,w,h,intArrayOf(color("#0D1118"),color("#090C11"),color("#10151C")),null,Shader.TileMode.CLAMP)
             light=RadialGradient(w*.09f,-h*.35f,w*.76f,intArrayOf(color("#263646"),0x55212E3D,Color.TRANSPARENT),floatArrayOf(0f,.48f,1f),Shader.TileMode.CLAMP)
-            bottom=RadialGradient(w*.94f,h*1.13f,w*.65f,intArrayOf(0xB52A3D50,0x33243343,Color.TRANSPARENT),floatArrayOf(0f,.45f,1f),Shader.TileMode.CLAMP)
+            bottom=RadialGradient(w*.94f,h*1.13f,w*.65f,intArrayOf(color("#B52A3D50"),0x33243343,Color.TRANSPARENT),floatArrayOf(0f,.45f,1f),Shader.TileMode.CLAMP)
             horizon=LinearGradient(w*.24f,h,w,h*.65f,intArrayOf(Color.TRANSPARENT,0x354D6984,0x18536E83),null,Shader.TileMode.CLAMP)
             arc.reset();arc.moveTo(w*.18f,h*1.12f);arc.cubicTo(w*.45f,h*.79f,w*.76f,h*.99f,w*1.08f,h*.56f)
         }
